@@ -228,8 +228,24 @@ static const OFV_ExtMap g_ofv_ext_map[] = {
 extern "C" {
 #endif
 
-OFV_Mode    OFV_GetModeFromExt(const char* ext);
+/* Extension/path metadata queries. Returned map entries are read-only. */
+const OFV_ExtMap* OFV_GetEntryFromExt(const char* ext);
+const OFV_ExtMap* OFV_GetEntryFromPath(const char* path);
+
+OFV_Mode OFV_GetModeFromExt(const char* ext);
+OFV_Mode OFV_GetModeFromPath(const char* path);
 const char* OFV_GetExtension(const char* path);
+
+uint32_t OFV_GetAttrsFromExt(const char* ext);
+uint32_t OFV_GetAttrsFromPath(const char* path);
+
+/* True when every requested bit is present. */
+bool OFV_HasAttrFromExt(const char* ext, uint32_t attrs);
+bool OFV_HasAttrFromPath(const char* path, uint32_t attrs);
+
+/* True when at least one requested bit is present. */
+bool OFV_HasAnyAttrFromExt(const char* ext, uint32_t attrs);
+bool OFV_HasAnyAttrFromPath(const char* path, uint32_t attrs);
 
 #ifdef __cplusplus
 }
