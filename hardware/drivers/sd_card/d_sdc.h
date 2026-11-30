@@ -27,14 +27,36 @@
         OFV_RAW, //raw file types  that are application specific
         OFV_RSHELL_SPECIAL,
          OFV_COUNT
-        }OFV_Mode; 
+}OFV_Mode; 
         
         
-        typedef struct{
+typedef struct{
     const char* ext;
     OFV_Mode mode;
 } OFV_ExtMap;
 
+//new: 11/29/2026 : file system attributes!
+typedef enum {
+    fsattr_none     = 0,
+    fsattr_doc      = 1<<0,
+    fsattr_code     = 1<<1,
+    fsattr_exec     = 1<<2,  // shell scripts or interpretable code we can launch
+    fsattr_cfg  = 1<<3,  // program or os config files
+    fsattr_locked   = 1<<4,  // can't access because you really shouldn't
+    fsattr_hidden   = 1<<5,  // sometimes on other file systems
+    fsattr_media    = 1<<6,  // image/audio/video, viewer handles it
+    fsattr_binary   = 1<<7,  // not human readable, don't open in text view
+    fsattr_heavy    = 1<<8,  // slow to decode/load, warn or stream it
+    fsattr_tmp     = 1<<9,  // safe to wipe on boot (.rpool_tmp etc)
+    fsattr_system   = 1<<10, // os owned, don't let apps touch it
+    fsattr_readonly = 1<<11, // viewable, not editable
+    fsattr_sensitive= 1<<12, // keys, nfc dumps, creds: encrypt/confirm before share
+    fsattr_net      = 1<<13, // streamed/remote source, not local data
+    fsattr_archive  = 1<<14, // container (zip/tar), can be browsed into
+    fsattr_important = 1<<15, //user made stuff, back it up
+} fs_attribs;
+
+//todo: tag all these with the fs_attribs enum
 static const OFV_ExtMap g_ofv_ext_map[] = {
 
 	//specials for apps
@@ -49,6 +71,7 @@ static const OFV_ExtMap g_ofv_ext_map[] = {
     // TEXT / DOCUMENTS
     // =========================
     {".txt",   OFV_TXT},
+	{".epub", OFV_TXT}, //why are you reading a book on a smartwatch?
     {".md",    OFV_TXT}, //love using these. gotta add some data on how to apply formatting here on other things
     {".json",  OFV_TXT},
     {".xml",   OFV_TXT},
