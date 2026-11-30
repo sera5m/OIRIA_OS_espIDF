@@ -7,6 +7,8 @@
 #include "esp_vfs_fat.h"
 #include "sdmmc_cmd.h"
 #include "driver/spi_master.h"
+#include <stdbool.h>
+#include <stdint.h>
 
 #ifndef D_SDC_H
 #define D_SDC_H
