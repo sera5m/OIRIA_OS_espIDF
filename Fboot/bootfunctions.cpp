@@ -19,6 +19,7 @@
  #include "hal/i2c_types.h"
  #include "esp_vfs_fat.h"
  #include "sdmmc_cmd.h"
+#include "hardware/drivers/sd_card/fs/fs_manager.h"
  #include "driver/gpio.h"
  #include "driver/spi_master.h"
  #include "os_code/middle_layer/input/hid_t.h"
@@ -410,6 +411,13 @@ sdmmc_card_t *card = nullptr;
 
     ESP_LOGI(TAG, "SD OK");
     sdmmc_card_print_info(stdout, card);
+    {
+        fs_volume_t vol;
+        if (fs_attach(&vol, card) == ESP_OK && fs_scan(&vol) == ESP_OK) {
+            fs_mount_first(&vol);
+            fs_print_info(&vol);
+        }
+    }
     return ESP_OK;
 }
 
