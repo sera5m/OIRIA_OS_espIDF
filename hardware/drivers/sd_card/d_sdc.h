@@ -49,7 +49,7 @@ static const OFV_ExtMap g_ofv_ext_map[] = {
     // TEXT / DOCUMENTS
     // =========================
     {".txt",   OFV_TXT},
-    {".md",    OFV_TXT},
+    {".md",    OFV_TXT}, //love using these. gotta add some data on how to apply formatting here on other things
     {".json",  OFV_TXT},
     {".xml",   OFV_TXT},
     {".yaml",  OFV_TXT},
@@ -71,8 +71,9 @@ static const OFV_ExtMap g_ofv_ext_map[] = {
     {".sh",    OFV_TXT},
     {".bat",   OFV_TXT},
     {".lua",   OFV_TXT},
-    {".rs",    OFV_TXT},
-    
+    {".rs",    OFV_TXT}, 
+	//my custom language. also used here. might need a special tag, huh?
+	{".tpth_s" , OFV_TXT}, //there are more. wewill be back
 
     // =========================
     // WEB
@@ -88,7 +89,7 @@ static const OFV_ExtMap g_ofv_ext_map[] = {
     {".jpg",   OFV_IMG},
     {".jpeg",  OFV_IMG},
     {".bmp",   OFV_IMG},
-    {".gif",   OFV_IMG},
+    {".gif",   OFV_IMG}, //shouldn't that be in videos?
     {".webp",  OFV_IMG},
     {".tga",   OFV_IMG},
     {".psd",   OFV_IMG},
