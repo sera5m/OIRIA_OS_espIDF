@@ -16,10 +16,17 @@ static esp_err_t usb_host_read(fs_blockdev_t* d, uint64_t lba, void* buf, size_t
 static uint64_t usb_host_cap(fs_blockdev_t* d) { (void)d; return 0; }
 static uint32_t usb_host_ss(fs_blockdev_t* d) { (void)d; return 512; }
 
+static esp_err_t usb_host_write(fs_blockdev_t* d, uint64_t lba, const void* buf, size_t n)
+{
+    (void)d; (void)lba; (void)buf; (void)n;
+    return ESP_ERR_NOT_SUPPORTED;
+}
+static esp_err_t usb_host_flush(fs_blockdev_t* d) { (void)d; return ESP_OK; }
+
 static const fs_block_ops_t usb_host_ops = {
     .read = usb_host_read,
-    .write = NULL,
-    .flush = NULL,
+    .write = usb_host_write,
+    .flush = usb_host_flush,
     .capacity_sectors = usb_host_cap,
     .sector_size = usb_host_ss,
 };

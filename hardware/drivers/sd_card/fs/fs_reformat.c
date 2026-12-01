@@ -1,70 +1,52 @@
 /*
- * Explicit reformat.
+ * Explicit reformat. Refuses to run unless every precondition is met.
  *
- * Wipe path: unmount, call the real formatter, remount. Data is lost.
- * Preserve path: copy files to a temporary area (or second volume) in
- * chunks held in PSRAM, format the source, copy them back.
+ * Preconditions for wipe:
+ *   - volume is attached and probed
+ *   - probed type matches job->from (or from is FS_UNKNOWN and user accepts)
+ *   - target formatter is actually linked
  *
- * You cannot format sectors and put the old bytes back. The metadata
- * layouts are incompatible. The buffer holds files, not raw sectors.
+ * Preserve path is not implemented. Copying to a temp dir on the same
+ * volume and then formatting destroys the copies. It will not run.
  */
 #include "fs_reformat.h"
 #include "fs_manager.h"
-#include "fs_block.h"
 #include "esp_log.h"
-#include "esp_heap_caps.h"
 #include "esp_vfs_fat.h"
-#include <string.h>
-#include <dirent.h>
-#include <sys/stat.h>
 
 static const char* TAG = "fs";
-
 extern fs_volume_t* fs_get_last_volume(void);
 
-static int should_halt(rf_job_t* job) { return job->halt != 0; }
-
-/* Real format. Uses FatFs f_mkfs via the VFS helper when the target is FAT.
-   Other types are marked and left for their own mkfs once linked. */
 static esp_err_t do_format(fs_volume_t* vol, fs_type_t to)
 {
-    if (to == FS_FAT12 || to == FS_FAT16 || to == FS_FAT32 || to == FS_EXFAT) {
-        /* The existing mount path can format. We unmount first. */
-        fs_unmount(vol);
-        esp_vfs_fat_mount_config_t cfg = {
-            .format_if_mount_failed = true,
-            .max_files = 5,
-            .allocation_unit_size = 16 * 1024,
-        };
-        sdmmc_card_t* card = vol->block.ctx;
-        sdspi_device_config_t slot = SDSPI_DEVICE_CONFIG_DEFAULT();
-        slot.host_id = SPI2_HOST;
-        sdmmc_host_t host = SDSPI_HOST_DEFAULT();
-        esp_err_t err = esp_vfs_fat_sdspi_mount(vol->mount_point, &host, &slot, &cfg, &card);
-        if (err == ESP_OK) {
-            vol->vol_state = FS_VOL_MOUNTED;
-            ESP_LOGI(TAG, "formatted %s as %s", vol->mount_point, fs_type_name(to));
-        }
+    /* Only FAT32 is supported by the linked FatFs. exFAT requires the
+       ffconf.h patch and a rebuild; until that is confirmed, refuse. */
+    if (to != FS_FAT32 && to != FS_FAT16 && to != FS_FAT12) {
+        ESP_LOGE(TAG, "formatter for %s is not linked", fs_type_name(to));
+        return ESP_ERR_NOT_SUPPORTED;
+    }
+    if (!vol->block.ctx) return ESP_ERR_INVALID_STATE;
+
+    esp_err_t err = fs_unmount(vol);
+    if (err != ESP_OK) return err;
+
+    esp_vfs_fat_mount_config_t cfg = {
+        .format_if_mount_failed = true,
+        .max_files = 5,
+        .allocation_unit_size = 16 * 1024,
+    };
+    sdmmc_card_t* card = vol->block.ctx;
+    sdspi_device_config_t slot = SDSPI_DEVICE_CONFIG_DEFAULT();
+    slot.host_id = SPI2_HOST;
+    sdmmc_host_t host = SDSPI_HOST_DEFAULT();
+    err = esp_vfs_fat_sdspi_mount(vol->mount_point, &host, &slot, &cfg, &card);
+    if (err != ESP_OK) {
+        ESP_LOGE(TAG, "format failed: %s", esp_err_to_name(err));
+        vol->vol_state = FS_VOL_ERROR;
         return err;
     }
-    ESP_LOGW(TAG, "no mkfs linked for %s", fs_type_name(to));
-    return ESP_ERR_NOT_SUPPORTED;
-}
-
-/* Copy one file through a PSRAM buffer. Halt checked between chunks. */
-static esp_err_t copy_file(const char* src, const char* dst, rf_job_t* job, uint8_t* buf, size_t buflen)
-{
-    FILE* in = fopen(src, "rb");
-    if (!in) return ESP_FAIL;
-    FILE* out = fopen(dst, "wb");
-    if (!out) { fclose(in); return ESP_FAIL; }
-    size_t n;
-    while ((n = fread(buf, 1, buflen, in)) > 0) {
-        if (should_halt(job)) { fclose(in); fclose(out); return ESP_ERR_INVALID_STATE; }
-        if (fwrite(buf, 1, n, out) != n) { fclose(in); fclose(out); return ESP_FAIL; }
-    }
-    fclose(in);
-    fclose(out);
+    vol->vol_state = FS_VOL_MOUNTED;
+    ESP_LOGI(TAG, "formatted %s as %s", vol->mount_point, fs_type_name(to));
     return ESP_OK;
 }
 
@@ -73,43 +55,35 @@ static void reformat_task(void* arg)
     rf_job_t* job = arg;
     job->state = RF_RUNNING;
     fs_volume_t* vol = fs_get_last_volume();
-    if (!vol) { job->state = RF_ERROR; vTaskDelete(NULL); return; }
 
-    if (!job->in_place) {
-        esp_err_t err = do_format(vol, job->to);
-        job->state = (err == ESP_OK) ? RF_DONE : RF_ERROR;
-    } else {
-        /* Preserve: copy files to /sdcard/.reformat_tmp (or a second mount),
-           format, copy back. Buffer holds file data, not raw sectors. */
-        size_t chunk = job->chunk_bytes ? job->chunk_bytes : (1024 * 1024);
-        uint8_t* buf = heap_caps_malloc(chunk, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
-        if (!buf) { job->state = RF_ERROR; vTaskDelete(NULL); return; }
-
-        mkdir("/sdcard/.reformat_tmp", 0755);
-        DIR* d = opendir("/sdcard");
-        if (d) {
-            struct dirent* ent;
-            while ((ent = readdir(d)) != NULL) {
-                if (should_halt(job)) break;
-                if (ent->d_name[0] == '.') continue;
-                char src[128], dst[160];
-                snprintf(src, sizeof src, "/sdcard/%s", ent->d_name);
-                snprintf(dst, sizeof dst, "/sdcard/.reformat_tmp/%s", ent->d_name);
-                copy_file(src, dst, job, buf, chunk);
-            }
-            closedir(d);
+    if (!vol || vol->vol_state == FS_VOL_UNPROBED) {
+        ESP_LOGE(TAG, "refusing: volume not probed");
+        job->state = RF_ERROR;
+        vTaskDelete(NULL);
+        return;
+    }
+    if (job->in_place) {
+        ESP_LOGE(TAG, "refusing: preserve path not implemented");
+        job->state = RF_ERROR;
+        vTaskDelete(NULL);
+        return;
+    }
+    /* Require the probed type to match the claimed source, unless the
+       caller explicitly passes FS_UNKNOWN to acknowledge an unknown card. */
+    if (job->from != FS_UNKNOWN && vol->table.count > 0) {
+        fs_type_t actual = vol->table.parts[0].fs;
+        if (actual != FS_UNKNOWN && actual != job->from) {
+            ESP_LOGE(TAG, "refusing: probed %s != claimed %s",
+                     fs_type_name(actual), fs_type_name(job->from));
+            job->state = RF_ERROR;
+            vTaskDelete(NULL);
+            return;
         }
-        if (job->state != RF_HALTING && !job->halt) {
-            do_format(vol, job->to);
-            /* Copy back would go here once the new mount is up. */
-        }
-        free(buf);
-        if (job->state == RF_RUNNING) job->state = RF_DONE;
     }
 
-    ESP_LOGI(TAG, "reformat %s -> %s %s",
-             fs_type_name(job->from), fs_type_name(job->to),
-             job->state == RF_DONE ? "done" : "stopped");
+    esp_err_t err = do_format(vol, job->to);
+    job->state = (err == ESP_OK) ? RF_DONE : RF_ERROR;
+    ESP_LOGI(TAG, "reformat %s", job->state == RF_DONE ? "done" : "failed");
     vTaskDelete(NULL);
 }
 
@@ -131,7 +105,7 @@ esp_err_t fs_reformat_halt(rf_job_t* job)
 
 esp_err_t fs_reformat_wipe(const char* target, fs_type_t to)
 {
-    rf_job_t job = { .target = target, .to = to, .in_place = 0 };
+    rf_job_t job = { .target = target, .from = FS_UNKNOWN, .to = to, .in_place = 0 };
     if (fs_reformat_start(&job) != ESP_OK) return ESP_FAIL;
     while (job.state == RF_IDLE || job.state == RF_RUNNING)
         vTaskDelay(pdMS_TO_TICKS(50));

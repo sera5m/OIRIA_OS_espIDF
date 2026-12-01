@@ -1,3 +1,4 @@
+#include "esp_vfs_fat.h"
 #include "fs_manager.h"
 #include "fs_usb.h"
 #include "fs_probe.h"
@@ -170,6 +171,13 @@ esp_err_t fs_ext4_read_super(fs_volume_t* vol, const fs_part_t* part, fs_ext4_in
 esp_err_t fs_unmount(fs_volume_t* vol)
 {
     if (!vol) return ESP_ERR_INVALID_ARG;
+    if (vol->vol_state == FS_VOL_MOUNTED && vol->block.ctx) {
+        esp_err_t err = esp_vfs_fat_sdcard_unmount(vol->mount_point, vol->block.ctx);
+        if (err != ESP_OK && err != ESP_ERR_INVALID_STATE) {
+            ESP_LOGE(TAG, "unmount failed: %s", esp_err_to_name(err));
+            return err;
+        }
+    }
     vol->mounted_index = -1;
     vol->vol_state = FS_VOL_UNMOUNTED;
     return ESP_OK;
