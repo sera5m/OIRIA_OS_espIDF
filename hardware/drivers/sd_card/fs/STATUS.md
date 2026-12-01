@@ -1,53 +1,34 @@
 # Filesystem layer
 
-## How it is built
+## Real today
 
-One block device interface (`fs_block`). SD implements it. USB-C host and
-device use the same ops. 64-bit LBA on the interface. All logs use tag `fs`.
+- **FAT12/16/32.** `esp_vfs_fat_sdspi_mount` in boot. POSIX via VFS.
+  `fs_mount_first` records the mount; it does not pretend to mount.
+- **Probe.** Signatures for FAT, exFAT, NTFS, ext4. No mount required.
+- **MBR and GPT.** Partition table parse, including GPT entry walk.
+- **ext4 read.** Superblock and root directory listing from raw sectors.
+  No write. No journal replay.
+- **Unmount.** Calls `esp_vfs_fat_sdcard_unmount`.
+- **Reformat.** Explicit only. Refuses unless probed type matches and
+  target is FAT12/16/32. Uses the FatFs formatter. Preserve path refused.
 
-Card state: absent → init → ready → removed.
-Volume state: unprobed → probed → mounting → mounted → unmounted → error.
-USB state: idle ↔ host-mounted ↔ device-exposed. Local and host mounts
-are mutually exclusive.
+## Requires a build change
 
-Boot mounts FAT with the existing `esp_vfs_fat` path, then hands the card
-to this layer. The layer scans partitions, probes filesystems, and records
-access. It does not auto-format.
+- **exFAT.** Detection works. Mount needs `#define FF_FS_EXFAT 1` in
+  the IDF fatfs `ffconf.h` and a rebuild. Until then, marked raw.
+- **LittleFS.** `joltwallet/littlefs` is in `idf_component.yml`.
+  `fs_littlefs_mount` calls it when the header is present. Format is
+  explicit. Not an interchange format.
 
-## What each filesystem does
+## Not linked
 
-**FAT32.** Existing `esp_vfs_fat_sdspi_mount`. POSIX through VFS. 4 GiB
-per file. Card size is not limited by that.
+- **ext4 write / journal.** Needs lwext4 vendored and pointed at
+  `fs_block`. Read path is the analysis tool.
+- **USB host MSC.** Ops return `ESP_ERR_NOT_SUPPORTED`. No writes.
+- **NTFS.** Detected. Raw only.
 
-**exFAT.** Same FatFs. ESP-IDF hardcodes `FF_FS_EXFAT 0`. Detection works.
-Mount works after the patch in `exfat_patch.md`. If the flag is off, the
-volume is marked raw.
+## Rules
 
-**LittleFS.** Component `joltwallet/esp_littlefs` is listed. Mount only
-when the probe matches. Format only on an explicit command. OIRIA-native,
-not an interchange format.
-
-**ext4.** `fs_ext4` reads the superblock and the root directory. State
-(clean/errors), block count, label, and entry names. Full read/write is
-lwext4; this is the analysis path. Write stays off by default.
-
-**NTFS.** Detected. Raw only.
-
-## Commands
-
-Over the serial terminal:
-
-- `/fs list` — capacity, table type, partitions, access.
-- `/fs ext4` — superblock state and root entries for each ext4 partition.
-
-## Large disks
-
-Capacity comes from the card CSD or USB SCSI READ CAPACITY, as a 64-bit
-byte count. SDXC works at the SDMMC layer. Files over 4 GiB need exFAT.
-
-## Still external
-
-- Patch `FF_FS_EXFAT` and rebuild to mount exFAT.
-- Vendor lwext4 and point its callbacks at `fs_block` for full ext4.
-- USB Host MSC: fill `fs_block_from_usb_host` ops when the stack is linked.
-- USB Device MSC: call `fs_usb_device_claim` before exposing the card.
+- No auto-format. `format_if_mount_failed` is false on the boot path.
+- Reformat is a separate call and checks the probed type first.
+- Unknown filesystems stay raw.

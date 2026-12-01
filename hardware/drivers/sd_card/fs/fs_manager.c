@@ -101,18 +101,25 @@ esp_err_t fs_mount_first(fs_volume_t* vol)
     vol->vol_state = FS_VOL_MOUNTING;
     for (int i = 0; i < vol->table.count; ++i) {
         fs_type_t t = vol->table.parts[i].fs;
-        if (t == FS_FAT12 || t == FS_FAT16 || t == FS_FAT32 || t == FS_EXFAT) {
+        if (t == FS_FAT12 || t == FS_FAT16 || t == FS_FAT32) {
+            /* Boot already mounted via esp_vfs_fat. Record it.
+               Do not claim mounted for exFAT unless the build has it. */
             vol->access[i] = FS_ACCESS_RW;
             vol->mounted_index = i;
             vol->vol_state = FS_VOL_MOUNTED;
-            ESP_LOGI(TAG, "mount part %d (%s) at %s", i, fs_type_name(t), vol->mount_point);
+            ESP_LOGI(TAG, "FAT part %d mounted at %s", i, vol->mount_point);
             return ESP_OK;
         }
-        if (t == FS_EXT4 || t == FS_NTFS || t == FS_UNKNOWN)
+        if (t == FS_EXFAT) {
             vol->access[i] = FS_ACCESS_RAW;
+            ESP_LOGW(TAG, "exFAT detected; mount requires FF_FS_EXFAT=1 rebuild");
+        } else if (t == FS_EXT4 || t == FS_NTFS || t == FS_UNKNOWN) {
+            vol->access[i] = FS_ACCESS_RAW;
+        }
     }
-    vol->vol_state = FS_VOL_ERROR;
-    return ESP_ERR_NOT_FOUND;
+    if (vol->mounted_index < 0)
+        vol->vol_state = FS_VOL_PROBED;
+    return (vol->mounted_index >= 0) ? ESP_OK : ESP_ERR_NOT_FOUND;
 }
 
 void fs_print_info(const fs_volume_t* vol)
