@@ -36,3 +36,8 @@ What you would actually do:
 4. Call its mount function when the probe says ext4.
 
 Until that adapter exists, ext4 stays read-only analysis. That is intentional. Writing ext4 from a watch is optional; reading a Linux-formatted card is the useful part.
+
+## Design and planning
+
+- [ ] Make a Signalis-like UI moodboard to inform design patterns for the visual surface.
+- [ ] Establish a master list with Grok of the improvements still needed to finish the project.
