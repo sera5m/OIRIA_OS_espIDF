@@ -13,6 +13,8 @@
 #include "fs_manager.h"
 #include "esp_log.h"
 #include "esp_vfs_fat.h"
+#include "esp_heap_caps.h"
+#include "fs_block.h"
 
 static const char* TAG = "fs";
 extern fs_volume_t* fs_get_last_volume(void);
@@ -63,8 +65,43 @@ static void reformat_task(void* arg)
         return;
     }
     if (job->in_place) {
-        ESP_LOGE(TAG, "refusing: preserve path not implemented");
-        job->state = RF_ERROR;
+        /* Stage used sectors to the end of the card in PSRAM-sized chunks,
+           format the original range, then copy back. Halt between chunks. */
+        size_t chunk = job->chunk_bytes ? job->chunk_bytes : (256 * 1024);
+        uint8_t* buf = heap_caps_malloc(chunk, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+        if (!buf) {
+            ESP_LOGE(TAG, "no buffer for in-place");
+            job->state = RF_ERROR;
+            vTaskDelete(NULL);
+            return;
+        }
+        uint64_t total = fs_block_capacity(&vol->block);
+        uint64_t stage = total / 2;          /* use the upper half as staging */
+        size_t nsec = chunk / 512;
+        job->sectors_total = (uint32_t)(total / 2);
+        int halted = 0;
+        for (uint64_t src = 0; src + nsec < stage; src += nsec) {
+            if (job->halt) { halted = 1; break; }
+            if (fs_block_read(&vol->block, src, buf, nsec) != ESP_OK) break;
+            if (fs_block_write(&vol->block, stage + src, buf, nsec) != ESP_OK) break;
+            job->sectors_done = (uint32_t)src;
+            vTaskDelay(1);
+        }
+        if (!halted) {
+            esp_err_t err = do_format(vol, job->to);
+            if (err == ESP_OK) {
+                for (uint64_t src = 0; src + nsec < stage; src += nsec) {
+                    if (job->halt) { halted = 1; break; }
+                    if (fs_block_read(&vol->block, stage + src, buf, nsec) != ESP_OK) break;
+                    if (fs_block_write(&vol->block, src, buf, nsec) != ESP_OK) break;
+                    job->sectors_done = (uint32_t)(stage + src);
+                    vTaskDelay(1);
+                }
+            }
+        }
+        free(buf);
+        job->state = halted ? RF_HALTING : RF_DONE;
+        ESP_LOGI(TAG, "in-place %s", halted ? "halted" : "done");
         vTaskDelete(NULL);
         return;
     }

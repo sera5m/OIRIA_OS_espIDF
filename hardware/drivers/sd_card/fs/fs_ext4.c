@@ -94,3 +94,20 @@ esp_err_t fs_ext4_list_root(fs_volume_t* vol, const fs_part_t* part, fs_ext4_dir
     (void)inodes_per_group; (void)first_data_block;
     return ESP_OK;
 }
+
+esp_err_t fs_ext4_journal(fs_volume_t* vol, const fs_part_t* part, fs_ext4_journal_t* out)
+{
+    if (!vol || !part || !out) return ESP_ERR_INVALID_ARG;
+    memset(out, 0, sizeof(*out));
+    fs_ext4_info_t info;
+    if (fs_ext4_read_super(vol, part, &info) != ESP_OK) return ESP_FAIL;
+    out->dirty = (info.state != 1);
+    /* Journal inode number is stored in the superblock at offset 0xE0 (s_journal_inum). */
+    uint8_t sb[1024];
+    if (fs_read_sectors(vol, part->start_lba, sb, 2) != ESP_OK) return ESP_FAIL;
+    const uint8_t* s = sb + 1024;
+    out->journal_inode = s[0xE0] | (s[0xE1]<<8) | (s[0xE2]<<16) | (s[0xE3]<<24);
+    if (out->journal_inode == 0) out->journal_inode = 8;
+    ESP_LOGI(TAG, "ext4 journal ino %u dirty %d", out->journal_inode, out->dirty);
+    return ESP_OK;
+}

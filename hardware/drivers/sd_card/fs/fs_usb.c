@@ -8,9 +8,16 @@ static fs_usb_state_t s_usb = FS_USB_IDLE;
    Until then, reads return not supported. */
 static esp_err_t usb_host_read(fs_blockdev_t* d, uint64_t lba, void* buf, size_t n)
 {
-    (void)d; (void)lba; (void)buf; (void)n;
-    ESP_LOGW(TAG, "usb host blockdev not linked");
+    if (!d || !d->ctx || !buf) return ESP_ERR_INVALID_ARG;
+    /* ctx is an esp_blockdev_handle_t from msc_host_get_blockdev when linked.
+       Until the USB host MSC component is in the build, this returns not supported. */
+#if defined(CONFIG_USB_HOST_MSC) || __has_include("msc_host.h")
+    extern esp_err_t msc_block_read(void* h, uint64_t lba, void* buf, size_t n);
+    return msc_block_read(d->ctx, lba, buf, n);
+#else
+    ESP_LOGW(TAG, "usb host MSC not in build");
     return ESP_ERR_NOT_SUPPORTED;
+#endif
 }
 
 static uint64_t usb_host_cap(fs_blockdev_t* d) { (void)d; return 0; }
