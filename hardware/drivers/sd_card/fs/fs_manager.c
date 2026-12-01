@@ -221,3 +221,7 @@ esp_err_t fs_eject(fs_volume_t* vol, const char* target)
     }
     return ESP_ERR_NOT_SUPPORTED;
 }
+
+static fs_volume_t* s_last;
+void fs_set_last_volume(fs_volume_t* v) { s_last = v; }
+fs_volume_t* fs_get_last_volume(void) { return s_last; }

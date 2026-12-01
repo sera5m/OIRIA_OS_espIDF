@@ -45,6 +45,7 @@ idf_component_register(
         "../hardware/drivers/sd_card/fs/fs_probe.c"
         "../hardware/drivers/sd_card/fs/fs_partition.c"
         "../hardware/drivers/sd_card/fs/fs_manager.c"
+        "../hardware/drivers/sd_card/fs/fs_reformat.c"
         "../os_code/core/rShell/enviroment/env_vars.c"
         "../os_code/core/window_env/MWenv.cpp"
         "../os_code/core/window_env/Canvas.cpp"
