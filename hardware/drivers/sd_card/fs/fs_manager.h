@@ -64,3 +64,6 @@ typedef struct {
 } fs_ext4_info_t;
 
 esp_err_t fs_ext4_read_super(fs_volume_t* vol, const fs_part_t* part, fs_ext4_info_t* out);
+
+void fs_set_last_volume(fs_volume_t* v);
+

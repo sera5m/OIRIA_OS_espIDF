@@ -412,11 +412,12 @@ sdmmc_card_t *card = nullptr;
     ESP_LOGI(TAG, "SD OK");
     sdmmc_card_print_info(stdout, card);
     {
-        fs_volume_t vol;
+        static fs_volume_t vol;
         if (fs_attach(&vol, card) == ESP_OK && fs_scan(&vol) == ESP_OK) {
             fs_mount_first(&vol);
             fs_print_info(&vol);
             char summary[512];
+            fs_set_last_volume(&vol);
             fs_list(&vol, summary, sizeof(summary));
             printf("%s", summary);
             for (int i = 0; i < vol.table.count; ++i) {
