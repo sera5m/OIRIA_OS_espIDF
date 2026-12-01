@@ -1,7 +1,7 @@
 #include "fs_manager.h"
 #include "fs_probe.h"
-#include "esp_vfs_fat.h"
 #include "esp_log.h"
+#include <stdio.h>
 #include <string.h>
 
 static const char* TAG = "fs";
@@ -10,94 +10,166 @@ esp_err_t fs_attach(fs_volume_t* vol, sdmmc_card_t* card)
 {
     if (!vol || !card) return ESP_ERR_INVALID_ARG;
     memset(vol, 0, sizeof(*vol));
-    vol->card = card;
+    fs_block_from_sd(&vol->block, card);
+    vol->card_state = FS_CARD_READY;
+    vol->vol_state = FS_VOL_UNPROBED;
     vol->mounted_index = -1;
     strcpy(vol->mount_point, "/sdcard");
-    vol->sector_size = card->csd.sector_size ? card->csd.sector_size : 512;
-    vol->capacity_bytes = (uint64_t)card->csd.capacity * vol->sector_size;
+    vol->sector_size = fs_block_sector_size(&vol->block);
+    vol->capacity_bytes = fs_block_capacity(&vol->block) * (uint64_t)vol->sector_size;
+    ESP_LOGI(TAG, "card ready, %llu bytes", (unsigned long long)vol->capacity_bytes);
     return ESP_OK;
 }
 
-esp_err_t fs_read_sectors(fs_volume_t* vol, uint32_t lba, void* buf, size_t count)
+esp_err_t fs_read_sectors(fs_volume_t* vol, uint64_t lba, void* buf, size_t count)
 {
-    if (!vol || !vol->card || !buf) return ESP_ERR_INVALID_ARG;
-    return sdmmc_read_sectors(vol->card, buf, lba, count);
+    if (!vol || vol->card_state != FS_CARD_READY) return ESP_ERR_INVALID_STATE;
+    return fs_block_read(&vol->block, lba, buf, count);
+}
+
+static void probe_part(fs_volume_t* vol, fs_part_t* p)
+{
+    uint8_t boot[512];
+    if (fs_read_sectors(vol, p->start_lba, boot, 1) != ESP_OK) {
+        p->fs = FS_UNKNOWN;
+        return;
+    }
+    p->fs = fs_probe_sector(boot, 512);
+    /* ext4 superblock is at +1024; if the first sector was not enough, try again */
+    if (p->fs == FS_UNKNOWN) {
+        uint8_t two[1024];
+        if (fs_read_sectors(vol, p->start_lba, two, 2) == ESP_OK)
+            p->fs = fs_probe_sector(two, 1024);
+    }
 }
 
 esp_err_t fs_scan(fs_volume_t* vol)
 {
-    if (!vol || !vol->card) return ESP_ERR_INVALID_STATE;
+    if (!vol || vol->card_state != FS_CARD_READY) return ESP_ERR_INVALID_STATE;
     uint8_t sec[512];
-    esp_err_t err = fs_read_sectors(vol, 0, sec, 1);
-    if (err != ESP_OK) return err;
-
-    vol->sector_size = vol->card->csd.sector_size ? vol->card->csd.sector_size : 512;
-    vol->capacity_bytes = (uint64_t)vol->card->csd.capacity * vol->sector_size;
+    if (fs_read_sectors(vol, 0, sec, 1) != ESP_OK) return ESP_FAIL;
 
     if (fs_parse_mbr(sec, &vol->table) < 0) {
-        /* No partition table; treat the whole card as one volume. */
         vol->table.count = 1;
         vol->table.parts[0].start_lba = 0;
-        vol->table.parts[0].sectors = vol->card->csd.capacity;
-        vol->table.parts[0].fs = fs_probe_sector(sec, 512);
+        vol->table.parts[0].sectors = fs_block_capacity(&vol->block);
+        probe_part(vol, &vol->table.parts[0]);
+        vol->vol_state = FS_VOL_PROBED;
         return ESP_OK;
     }
 
     if (vol->table.is_gpt) {
-        uint32_t entry_lba = 0, entry_count = 0;
-        uint8_t gpt[512];
-        if (fs_read_sectors(vol, 1, gpt, 1) == ESP_OK)
-            fs_parse_gpt_header(gpt, &entry_lba, &entry_count);
-        /* Full GPT entry walk is a follow-up. For now we note it. */
-        ESP_LOGI(TAG, "GPT detected, entry LBA %u count %u", entry_lba, entry_count);
+        uint8_t hdr[512];
+        uint64_t entry_lba = 0;
+        uint32_t entry_count = 0, entry_size = 128;
+        if (fs_read_sectors(vol, 1, hdr, 1) == ESP_OK &&
+            fs_parse_gpt_header(hdr, &entry_lba, &entry_count, &entry_size) == 0) {
+            ESP_LOGI(TAG, "GPT entries at LBA %llu count %u size %u",
+                     (unsigned long long)entry_lba, entry_count, entry_size);
+            /* Read entries in 512-byte chunks. Cap at FS_MAX_PARTS. */
+            uint32_t got = 0;
+            uint64_t lba = entry_lba;
+            while (got < entry_count && vol->table.count < FS_MAX_PARTS) {
+                uint8_t chunk[512];
+                if (fs_read_sectors(vol, lba, chunk, 1) != ESP_OK) break;
+                for (int off = 0; off < 512 && got < entry_count && vol->table.count < FS_MAX_PARTS; off += entry_size) {
+                    fs_part_t tmp;
+                    if (fs_parse_gpt_entry(chunk + off, &tmp)) {
+                        vol->table.parts[vol->table.count] = tmp;
+                        probe_part(vol, &vol->table.parts[vol->table.count]);
+                        vol->table.count++;
+                    }
+                    got++;
+                }
+                lba++;
+            }
+        }
+    } else {
+        for (int i = 0; i < vol->table.count; ++i)
+            probe_part(vol, &vol->table.parts[i]);
     }
 
-    for (int i = 0; i < vol->table.count; ++i) {
-        fs_part_t* p = &vol->table.parts[i];
-        uint8_t boot[512];
-        if (fs_read_sectors(vol, p->start_lba, boot, 1) == ESP_OK)
-            p->fs = fs_probe_sector(boot, 512);
-        else
-            p->fs = FS_UNKNOWN;
-    }
+    vol->vol_state = FS_VOL_PROBED;
     return ESP_OK;
 }
 
 esp_err_t fs_mount_first(fs_volume_t* vol)
 {
     if (!vol) return ESP_ERR_INVALID_ARG;
-    /* Prefer the existing boot path for the actual mount.
-       This records which partition we would have chosen. */
+    vol->vol_state = FS_VOL_MOUNTING;
     for (int i = 0; i < vol->table.count; ++i) {
         fs_type_t t = vol->table.parts[i].fs;
         if (t == FS_FAT12 || t == FS_FAT16 || t == FS_FAT32 || t == FS_EXFAT) {
             vol->access[i] = FS_ACCESS_RW;
             vol->mounted_index = i;
-            ESP_LOGI(TAG, "would mount part %d (%s) at %s", i, fs_type_name(t), vol->mount_point);
+            vol->vol_state = FS_VOL_MOUNTED;
+            ESP_LOGI(TAG, "mount part %d (%s) at %s", i, fs_type_name(t), vol->mount_point);
             return ESP_OK;
         }
-        if (t == FS_EXT4 || t == FS_NTFS)
+        if (t == FS_EXT4 || t == FS_NTFS || t == FS_UNKNOWN)
             vol->access[i] = FS_ACCESS_RAW;
     }
+    vol->vol_state = FS_VOL_ERROR;
     return ESP_ERR_NOT_FOUND;
 }
 
 void fs_print_info(const fs_volume_t* vol)
 {
     if (!vol) return;
-    ESP_LOGI(TAG, "capacity %llu bytes, %u-byte sectors, %s",
-             (unsigned long long)vol->capacity_bytes, vol->sector_size,
-             vol->table.is_gpt ? "GPT" : "MBR");
+    ESP_LOGI(TAG, "%s  %llu bytes  %s  state %d",
+             vol->block.name, (unsigned long long)vol->capacity_bytes,
+             vol->table.is_gpt ? "GPT" : "MBR", vol->vol_state);
     for (int i = 0; i < vol->table.count; ++i) {
         const fs_part_t* p = &vol->table.parts[i];
-        ESP_LOGI(TAG, "  part %d  LBA %u  %u sectors  %s  access %d",
-                 i, p->start_lba, p->sectors, fs_type_name(p->fs), vol->access[i]);
+        ESP_LOGI(TAG, "  [%d] LBA %llu  %llu sect  %s  %s  access %d",
+                 i, (unsigned long long)p->start_lba, (unsigned long long)p->sectors,
+                 fs_type_name(p->fs), p->name[0] ? p->name : "-", vol->access[i]);
     }
+}
+
+int fs_list(const fs_volume_t* vol, char* buf, size_t len)
+{
+    if (!vol || !buf || len == 0) return 0;
+    int n = snprintf(buf, len, "DEVICE: %s\nCAPACITY: %llu\nTABLE: %s\nSTATE: %d\n",
+                     vol->block.name, (unsigned long long)vol->capacity_bytes,
+                     vol->table.is_gpt ? "GPT" : "MBR", vol->vol_state);
+    for (int i = 0; i < vol->table.count && n < (int)len; ++i) {
+        const fs_part_t* p = &vol->table.parts[i];
+        const char* acc = (vol->access[i] == FS_ACCESS_RW) ? "Read/Write" :
+                          (vol->access[i] == FS_ACCESS_RO) ? "Read-only" :
+                          (vol->access[i] == FS_ACCESS_RAW) ? "Raw" : "None";
+        n += snprintf(buf + n, len - n,
+                      "PARTITION %d\n  FS: %s\n  NAME: %s\n  ACCESS: %s\n",
+                      i, fs_type_name(p->fs), p->name[0] ? p->name : "-", acc);
+    }
+    return n;
+}
+
+esp_err_t fs_ext4_read_super(fs_volume_t* vol, const fs_part_t* part, fs_ext4_info_t* out)
+{
+    if (!vol || !part || !out) return ESP_ERR_INVALID_ARG;
+    uint8_t buf[1024];
+    if (fs_read_sectors(vol, part->start_lba, buf, 2) != ESP_OK) return ESP_FAIL;
+    const uint8_t* sb = buf + 1024;
+    memset(out, 0, sizeof(*out));
+    out->magic = sb[56] | (sb[57] << 8);
+    if (out->magic != 0xEF53) return ESP_ERR_NOT_FOUND;
+    out->inode_count = sb[0] | (sb[1]<<8) | (sb[2]<<16) | (sb[3]<<24);
+    out->block_count = sb[4] | (sb[5]<<8) | (sb[6]<<16) | (sb[7]<<24);
+    out->free_blocks = sb[12] | (sb[13]<<8) | (sb[14]<<16) | (sb[15]<<24);
+    out->state = sb[58] | (sb[59] << 8);
+    out->feature_compat = sb[92] | (sb[93]<<8) | (sb[94]<<16) | (sb[95]<<24);
+    out->feature_incompat = sb[96] | (sb[97]<<8) | (sb[98]<<16) | (sb[99]<<24);
+    memcpy(out->label, sb + 120, 16);
+    ESP_LOGI(TAG, "ext4 blocks %u free %u state %u label %.16s",
+             out->block_count, out->free_blocks, out->state, out->label);
+    return ESP_OK;
 }
 
 esp_err_t fs_unmount(fs_volume_t* vol)
 {
     if (!vol) return ESP_ERR_INVALID_ARG;
     vol->mounted_index = -1;
+    vol->vol_state = FS_VOL_UNMOUNTED;
     return ESP_OK;
 }

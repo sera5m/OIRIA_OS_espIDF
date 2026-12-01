@@ -416,6 +416,15 @@ sdmmc_card_t *card = nullptr;
         if (fs_attach(&vol, card) == ESP_OK && fs_scan(&vol) == ESP_OK) {
             fs_mount_first(&vol);
             fs_print_info(&vol);
+            char summary[512];
+            fs_list(&vol, summary, sizeof(summary));
+            printf("%s", summary);
+            for (int i = 0; i < vol.table.count; ++i) {
+                if (vol.table.parts[i].fs == FS_EXT4) {
+                    fs_ext4_info_t info;
+                    fs_ext4_read_super(&vol, &vol.table.parts[i], &info);
+                }
+            }
         }
     }
     return ESP_OK;
