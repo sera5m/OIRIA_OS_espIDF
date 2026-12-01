@@ -1,4 +1,5 @@
 #include "MS_file_viewer.hpp"
+#include "hardware/drivers/sd_card/fs/fs_manager.h"
 #include "esp_log.h"
 #include "esp_timer.h"
 #include <dirent.h>

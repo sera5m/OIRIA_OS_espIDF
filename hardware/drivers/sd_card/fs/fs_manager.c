@@ -1,4 +1,5 @@
 #include "fs_manager.h"
+#include "fs_usb.h"
 #include "fs_probe.h"
 #include "esp_log.h"
 #include <stdio.h>
@@ -172,4 +173,51 @@ esp_err_t fs_unmount(fs_volume_t* vol)
     vol->mounted_index = -1;
     vol->vol_state = FS_VOL_UNMOUNTED;
     return ESP_OK;
+}
+
+esp_err_t fs_poll(fs_volume_t* vol)
+{
+    if (!vol || !vol->block.ctx) return ESP_ERR_INVALID_STATE;
+    uint8_t sec[512];
+    esp_err_t err = fs_block_read(&vol->block, 0, sec, 1);
+    if (err == ESP_OK) {
+        if (vol->card_state != FS_CARD_READY) {
+            vol->card_state = FS_CARD_READY;
+            ESP_LOGI(TAG, "card present");
+        }
+        return ESP_OK;
+    }
+    if (vol->card_state == FS_CARD_READY) {
+        vol->card_state = FS_CARD_REMOVED;
+        vol->vol_state = FS_VOL_UNMOUNTED;
+        ESP_LOGW(TAG, "card removed");
+    }
+    return err;
+}
+
+esp_err_t fs_mount(fs_volume_t* vol, const char* target)
+{
+    if (!vol) return ESP_ERR_INVALID_ARG;
+    if (!target || strcmp(target, "sd") == 0 || strcmp(target, "all") == 0) {
+        if (fs_poll(vol) != ESP_OK) return ESP_ERR_NOT_FOUND;
+        return fs_mount_first(vol);
+    }
+    ESP_LOGW(TAG, "mount %s not linked", target);
+    return ESP_ERR_NOT_SUPPORTED;
+}
+
+esp_err_t fs_eject(fs_volume_t* vol, const char* target)
+{
+    if (!vol) return ESP_ERR_INVALID_ARG;
+    if (!target || strcmp(target, "sd") == 0 || strcmp(target, "all") == 0) {
+        fs_unmount(vol);
+        vol->card_state = FS_CARD_REMOVED;
+        ESP_LOGI(TAG, "ejected sd");
+        return ESP_OK;
+    }
+    if (strcmp(target, "usb") == 0) {
+        fs_usb_device_release();
+        return ESP_OK;
+    }
+    return ESP_ERR_NOT_SUPPORTED;
 }

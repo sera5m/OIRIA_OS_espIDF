@@ -67,3 +67,10 @@ esp_err_t fs_ext4_read_super(fs_volume_t* vol, const fs_part_t* part, fs_ext4_in
 
 void fs_set_last_volume(fs_volume_t* v);
 
+
+/* Lightweight presence check. Call from apps or a 15s timer. */
+esp_err_t fs_poll(fs_volume_t* vol);
+
+/* Mount or eject. target is "sd", "usb", or "all". */
+esp_err_t fs_mount(fs_volume_t* vol, const char* target);
+esp_err_t fs_eject(fs_volume_t* vol, const char* target);

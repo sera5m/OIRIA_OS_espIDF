@@ -85,8 +85,16 @@ bool remote_handle_line(const char *line)
                     }
                 }
             }
+        } else if (strncasecmp(p, "mount", 5) == 0) {
+            const char *t = p + 5; while (*t == ' ') t++;
+            esp_err_t e = fs_mount(s_last_vol, *t ? t : "sd");
+            reply(e == ESP_OK ? "fs: mounted\r\n" : "fs: mount failed\r\n");
+        } else if (strncasecmp(p, "eject", 5) == 0) {
+            const char *t = p + 5; while (*t == ' ') t++;
+            esp_err_t e = fs_eject(s_last_vol, *t ? t : "sd");
+            reply(e == ESP_OK ? "fs: ejected\r\n" : "fs: eject failed\r\n");
         } else {
-            reply("err: /fs list | /fs ext4\r\n");
+            reply("err: /fs list|ext4|mount|eject\r\n");
         }
         return true;
     }
