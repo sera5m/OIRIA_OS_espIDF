@@ -212,3 +212,41 @@ int mwdom_reader_aw_object(DomReader* r, DomAwObject* out) {
 int mwdom_reader_toolbar(DomReader* r, DomToolbar* out) {
     return rd_bytes(r, out, sizeof(*out));
 }
+
+#include "msvg.h"
+#include "Canvas.hpp"
+
+int mwdom_shape_from_msvg(void* canvas, const uint8_t* msvg, size_t len,
+                          int16_t x, int16_t y, uint16_t color, uint8_t layer)
+{
+    if (!canvas || !msvg) return -1;
+    msvg_doc_t doc;
+    if (msvg_load(msvg, len, &doc) != 0) return -1;
+
+    msvg_pt_t pts[64];
+    int n = msvg_to_points(&doc, pts, 64);
+    msvg_free(&doc);
+    if (n < 3) return -1;
+
+    /* Compute bounds from points. */
+    float minx = pts[0].x, miny = pts[0].y, maxx = minx, maxy = miny;
+    for (int i = 1; i < n; ++i) {
+        if (pts[i].x < minx) minx = pts[i].x;
+        if (pts[i].y < miny) miny = pts[i].y;
+        if (pts[i].x > maxx) maxx = pts[i].x;
+        if (pts[i].y > maxy) maxy = pts[i].y;
+    }
+    s_bounds_16u b = { (int16_t)(x + minx), (int16_t)(y + miny),
+                       (uint16_t)(maxx - minx), (uint16_t)(maxy - miny) };
+
+    Canvas* c = static_cast<Canvas*>(canvas);
+    fb_shape_t* s = c->AddShape(SHAPE_NGON, b, color, layer);
+    if (!s) return -1;
+
+    /* Store the point list in shape->data. Canvas owns it. */
+    msvg_pt_t* copy = (msvg_pt_t*)malloc(n * sizeof(msvg_pt_t));
+    if (!copy) return -1;
+    memcpy(copy, pts, n * sizeof(msvg_pt_t));
+    s->data = copy;
+    return 0;
+}

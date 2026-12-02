@@ -90,3 +90,26 @@ int msvg_raster(const msvg_doc_t* doc, uint16_t* fb, int fb_w, int fb_h)
     }
     return 0;
 }
+
+int msvg_to_points(const msvg_doc_t* doc, msvg_pt_t* pts, int max_pts)
+{
+    if (!doc || !pts || max_pts <= 0) return 0;
+    int n = 0;
+    for (int i = 0; i < doc->count && n < max_pts; ++i) {
+        const msvg_op_t* o = &doc->ops[i];
+        if (o->cmd == MSVG_MOVE || o->cmd == MSVG_LINE || o->cmd == MSVG_RECT) {
+            pts[n++] = o->p[0];
+            if (o->cmd == MSVG_RECT && n < max_pts) {
+                msvg_pt_t p = { o->p[0].x + o->p[1].x, o->p[0].y };
+                pts[n++] = p;
+                if (n < max_pts) { p.y = o->p[0].y + o->p[1].y; pts[n++] = p; }
+                if (n < max_pts) { p.x = o->p[0].x; pts[n++] = p; }
+            }
+        } else if (o->cmd == MSVG_CUBIC && n + 2 < max_pts) {
+            /* Flatten cubic to two segments. */
+            pts[n++] = o->p[1];
+            pts[n++] = o->p[2];
+        }
+    }
+    return n;
+}

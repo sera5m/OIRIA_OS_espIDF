@@ -41,3 +41,7 @@ void msvg_free(msvg_doc_t* doc);
 
 /* Rasterize into an RGB565 framebuffer. */
 int msvg_raster(const msvg_doc_t* doc, uint16_t* fb, int fb_w, int fb_h);
+
+/* Flatten ops to a point list for the existing n-gon rasterizer.
+   Caller provides pts buffer. Returns number of points written. */
+int msvg_to_points(const msvg_doc_t* doc, msvg_pt_t* pts, int max_pts);
