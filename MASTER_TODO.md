@@ -1,6 +1,6 @@
 # OIRIA OS — master finish list
 
-Sectioned against the README services. Each item is an Android/Arch equivalent that is missing or incomplete. "Done enough for a demo" is noted where it is true.
+Sectioned against the README services. Each item is an Android/Arch equivalent that is missing or incomplete. Sub-items are the concrete steps. "Done enough for a demo" is noted where it is true.
 
 ---
 
@@ -8,22 +8,91 @@ Sectioned against the README services. Each item is an Android/Arch equivalent t
 
 Android equivalent: WindowManager + SurfaceFlinger. Arch equivalent: a compositor (sway/hyprland) plus a toolkit.
 
-- [ ] Hit testing. Touch at (x,y) → which window, then which element. Cache of visible bounds per window, rebuilt on z-order change. Top window wins if the point is inside; otherwise walk down. Background hit does nothing.
-- [ ] Touch support, broadly. CST816D is single-point. Treat it as pointer reposition + click. Double-tap on the same element is select. Pointer hides after 8 s. Double-tap window is 0.5 s.
-- [ ] Focus vs hot-focus. Focused window is what receives input. Hot-focus is an on-screen keyboard or touchpad zone that intercepts points before they enter the normal path. Pressing an on-screen key does not move the focused window.
-- [ ] On-screen keyboard. Reserved half of the screen (long axis). Rotates with the panel. Maps touch zones to keys / macros. Sets a flag so the input system discards the raw (x,y) while the zone is active.
-- [ ] Toolbar as a Window subclass. Currently not. It should be a privileged window at a reserved layer.
-- [ ] Layer 255 reserved for the OS. Confirm the sort is consistent (one direction, not two).
-- [ ] Clip every widget draw to its window bounds.
-- [ ] Color inversion. ST7789 has top/bottom reversed. Swap on color creation when the driver is inverse. `__builtin_bswap16` or the equivalent bitwise form.
-- [ ] More fonts. Monospaced at several sizes. Cyberpunk-leaning if the license allows. Convert with the existing font tools.
-- [ ] Icons. 16×16 and 32×32 BMP. Adafruit-style assets are fine. Taskbar and menu need them.
-- [ ] Canvas widgets. Filled bars, circular bars, line charts. Canvas is underused. These are the primitives the health graph and the desktop want.
-- [ ] Background patterns. Subtle, zoned redraw. Not a full-screen redraw for a pattern change.
-- [ ] msvg in the DOM. `mwdom_shape_from_msvg` creates a `SHAPE_NGON` with the point list in `shape->data`. The n-gon draw in `lcDriver.c` is still a stub. Fill it so the points appear.
-- [ ] WebP / SVG decode hooks. `webp_decode_file` and `svg_decode_file` are weak. Wire a single-header WebP decoder (tiny-webp or simplewebp) and nanosvg for SVG. msvg is the binary path; nanosvg is the XML path.
-- [ ] DOM apply-to-LCD. Pack exists. The loop that turns a DomFrame into draws does not. Required for the second chip.
-- [ ] Rendering efficiency. Dirty rows exist. Audit that widgets mark only their own rows. Avoid full-frame clears when only a bar moves.
+### Hit testing
+
+- [ ] Build a visible-bounds cache. On every z-order change, walk windows front to back and record the exposed (x1,y1,x2,y2) of each.
+- [ ] Query function: `hit_test(x, y) -> (window_id, element_id)`. Top window that contains the point wins. If the point is outside every window, return background.
+- [ ] Element hit. Once the window is known, walk its canvas shapes or DOM nodes in paint order and return the first whose bounds contain the point.
+- [ ] Cache invalidation. Any `set_layer`, `SortWindowsByLayer`, window move, or window resize marks the cache dirty. Rebuild lazily on the next hit.
+- [ ] Unit test with two overlapping windows. Confirm a point in the overlap hits the top one, and a point in the exposed part of the bottom one hits the bottom one.
+
+### Touch
+
+- [ ] CST816D driver. I2C read of the single touch point. Event-driven or polled. Confirm the chip reports one point only.
+- [ ] Pointer model. Touch down repositions the pointer to the point. Touch up is a click if the point has not moved more than a deadzone.
+- [ ] Double-tap. Two clicks within 0.5 s on the same element id are a select. After 0.5 s the first click is forgotten.
+- [ ] Pointer hide. After 8 s with no touch, the pointer is not drawn. Next touch shows it again.
+- [ ] Debug crosshair. Optional draw of the current point, gated on a conf var.
+- [ ] Register the touch as an input device at boot if the chip is present. Absent chip is not an error.
+
+### Focus and hot-focus
+
+- [ ] Focused window is what receives the event. `set_focused_app` already raises and highlights. Confirm the input path only delivers to it.
+- [ ] Hot-focus. A second pointer that tracks the on-screen keyboard or touchpad zone. It does not change the focused window.
+- [ ] When a point lands in a hot-focus zone, the event is consumed by the zone and not delivered to the focused window.
+- [ ] Unfocus clears highlight and drops the focused pointer. Hot-focus is independent.
+
+### On-screen keyboard
+
+- [ ] Reserve half the screen along the long axis. 0,0 to height, width/2. Rotate with the panel.
+- [ ] Keyboard is a privileged system window. It owns its zone.
+- [ ] Touch in the zone maps to a key or macro. The zone emits a key event. The raw (x,y) is discarded.
+- [ ] Flag `isUsingOnscreenHID` so the input system knows to drop the raw point.
+- [ ] Layout is a simple grid. Letters, numbers, backspace, enter. No prediction.
+
+### Toolbar and layers
+
+- [ ] Toolbar is a subclass of Window. It is created at boot and lives at a reserved layer.
+- [ ] Layer 255 is the OS layer. Confirm the sort is one direction. Audit every place that assumes biggest-first or smallest-first.
+- [ ] DOM layer direction matches the window manager. Fix any place that draws biggest-last when the rest draws biggest-first.
+
+### Drawing correctness
+
+- [ ] Clip every widget draw to its window bounds. A bar that extends past the window is cut.
+- [ ] Color inversion. ST7789 has top/bottom reversed. On color creation, if the driver is inverse, swap with `__builtin_bswap16` or the bitwise form. The flag lives on the screen driver, not in each widget.
+- [ ] SSD1351 path does not invert. Confirm the flag is off for it.
+
+### Fonts and icons
+
+- [ ] Monospaced fonts at 8, 12, 16 px. Convert with the existing font tools.
+- [ ] One cyberpunk-leaning display font if the license allows. Fallback is the existing font.
+- [ ] 16×16 and 32×32 BMP icons. Adafruit-style assets are fine. Menu and toolbar use them.
+- [ ] Icon cache in PSRAM. Do not decode the BMP on every draw.
+
+### Canvas widgets
+
+- [ ] Filled horizontal bar. Value 0..1, color, bounds.
+- [ ] Circular bar. Arc from 0 to value. Used for battery or progress.
+- [ ] Line chart. Array of points, scaled to bounds. Used for the health graph.
+- [ ] Pie or radial. Optional. Low priority.
+- [ ] Canvas shape list is the source. Widgets add shapes; they do not draw pixels directly.
+
+### Backgrounds and patterns
+
+- [ ] Subtle background pattern. Grid, dots, or slanted lines. Drawn once into a buffer, blitted on dirty.
+- [ ] Zoned redraw. Changing a pattern only marks the rows it covers.
+- [ ] Panel for important elements. A solid or semi-transparent rect behind text so it stays readable over the pattern.
+
+### Vector and image paths
+
+- [ ] n-gon draw. `fb_ngon` in `lcDriver.c` is a stub. Fill it so a point list in `shape->data` is drawn. Fan triangulation is enough for convex.
+- [ ] msvg path. `mwdom_shape_from_msvg` already creates the shape. Confirm the point list lands in `data` and the draw uses it.
+- [ ] WebP. Wire a single-header decoder (tiny-webp or simplewebp) to `webp_decode_file`.
+- [ ] SVG. Wire nanosvg to `svg_decode_file`. Rasterize to a temp buffer, then blit.
+- [ ] msvg is the binary path. nanosvg is the XML path. Do not parse XML on the watch for icons.
+
+### DOM and second chip
+
+- [ ] `mwdom_apply`. A DomFrame becomes draws. Pack and parse exist. The apply loop does not.
+- [ ] Collective UART write. `rs_coll_uart_write` is called. Confirm the driver is installed and the bytes leave.
+- [ ] Puppet paints. A DomFrame from the tyrant appears on the puppet panel. Hardware test required.
+
+### Rendering efficiency
+
+- [ ] Audit dirty rows. Every widget marks only the rows it covers.
+- [ ] No full-frame clear when only a bar moves.
+- [ ] Double buffer and 45 fps cap stay. Do not raise the cap until the dirty path is proven.
+- [ ] Profile one frame. Count rows pushed. If more than the dirty set, find the extra.
 
 ---
 
@@ -31,12 +100,37 @@ Android equivalent: WindowManager + SurfaceFlinger. Arch equivalent: a composito
 
 Android equivalent: launcher + status bar + notification shade. Arch equivalent: a panel + a menu.
 
-- [ ] Menu lists only apps that exist. It currently lists Settings, Remote, Wireless, Calc, Stopwatch, Timer. Those do not exist.
-- [ ] Everyday apps that must exist: Settings, Calculator, Stopwatch, Timer, Notes or a simple text editor.
-- [ ] Status / system panel. Battery, time, connection state. Privileged window, not a full app.
-- [ ] Notifications. Local notify works. One path: alarm or timer → notification → screen or haptic. ULP alarm is a stub. No haptic driver is obvious.
-- [ ] App switching. Focus is a pointer + highlight + layer. Confirm the user can move between apps without the menu.
-- [ ] Screenshot. Framebuffer to a file on the microSD. One function.
+### Menu
+
+- [ ] Menu lists only apps that exist. Remove Settings, Remote, Wireless, Calc, Stopwatch, Timer from the list until they are real.
+- [ ] Menu reads `list_registered_apps`. It does not hard-code names.
+- [ ] Icon next to each name. Fallback is a generic glyph.
+
+### Apps that must exist
+
+- [ ] Settings. Conf vars, brightness, sleep timeout, connections, about.
+- [ ] Calculator. Four functions, one line of input.
+- [ ] Stopwatch. Start, stop, reset. One time shown.
+- [ ] Timer. Set minutes, start, alert on zero.
+- [ ] Notes. Simple text. Saves to SD or the system partition.
+
+### System panel
+
+- [ ] Privileged window, not a full app. Battery, time, connection state.
+- [ ] Lives at the OS layer. Does not take focus.
+- [ ] Updates on a slow tick. Does not redraw every frame.
+
+### Notifications
+
+- [ ] One path. Alarm or timer fires → notification object → screen or haptic.
+- [ ] Local notify works. Confirm it draws.
+- [ ] ULP alarm is a stub. Either implement or remove from the menu.
+- [ ] Haptic. Confirm the hardware has a driver. If not, notifications are screen-only.
+
+### Switching and screenshot
+
+- [ ] User can move between apps without the menu. Encoder or a gesture changes focus.
+- [ ] Screenshot. One function. Framebuffer to `/sdcard/shot_<n>.bmp`.
 
 ---
 
@@ -44,14 +138,24 @@ Android equivalent: launcher + status bar + notification shade. Arch equivalent:
 
 Android equivalent: InputManager + InputReader. Arch equivalent: libinput + evdev.
 
-- [ ] Document the event path. Queue → `route_input_to_focused` → `receive_event_input`.
-- [ ] Desktop peripheral support. USB HID host for a keyboard. The middle layer has notes; the path is not product.
-- [ ] Acting as a programmable peripheral. Watch as a USB HID device to a computer. Macro keys, media keys, mouse. Rubber-ducky style is noted; make it a mode.
-- [ ] Reading triggers from other local peripherals. Encoder and buttons exist. Add a path for an attached USB or BLE device to inject events.
-- [ ] Multi-input send and source. One event can come from the encoder, the touch, or a phone. The queue should not care. Confirm the source is tagged.
-- [ ] Translation between input types. Touch zone → key. Encoder → scroll. Phone packet → button. A small mapping table, not hard-coded in each app.
-- [ ] Phone-as-input. Companion sends knob/button events over the link. The watch consumes them as normal events.
-- [ ] On-screen HID flag. When a zone is an on-screen keyboard or touchpad, discard the raw (x,y) before it enters the standard path. The zone emits the translated event instead.
+### Event path
+
+- [ ] Document. Queue → `route_input_to_focused` → `receive_event_input`. One page in the README or a comment at the top of the input handler.
+- [ ] Source tag on every event. Encoder, button, touch, phone, USB. The consumer can ignore it.
+- [ ] Multi-source. Two devices can inject in the same tick. The queue serializes them.
+
+### Peripherals
+
+- [ ] USB HID host. Keyboard attaches, keys become events. The middle layer notes are the start.
+- [ ] Watch as HID device. Macro keys, media keys, mouse. A mode, not the default.
+- [ ] Reading other local peripherals. An attached USB or BLE device can inject. The path is the same queue.
+- [ ] Phone-as-input. Companion sends knob/button packets. The watch consumes them as events.
+
+### Translation
+
+- [ ] Mapping table. Touch zone → key. Encoder → scroll. Phone packet → button. Not hard-coded in each app.
+- [ ] On-screen HID flag. When a zone is active, the raw (x,y) is dropped and the zone emits the translated event.
+- [ ] Deadzone and debounce are conf vars. Defaults are the current values.
 
 ---
 
@@ -59,21 +163,41 @@ Android equivalent: InputManager + InputReader. Arch equivalent: libinput + evde
 
 Android equivalent: ActivityManager + PackageManager. Arch equivalent: systemd + a package manager, minus the mmu.
 
-- [ ] Master tracks resources. Which app owns which pool, which pipe, which GPIO. The capability flags exist. The accounting does not.
-- [ ] ELF loader is feature complete for desktop-developed apps. File picker, install directory, error when the ELF is bad. Symbols the app needs are exported. Capability checks at the call sites that are still open.
-- [ ] Heavy task handoff. Companion already allows eval/dsp/build. Confirm a watch app can send a blob to the phone or PC, get a result, and continue. Confirm-per-item for fetch/push. Deny fs.delete, power.off, shell.
-- [ ] Other device help. If a second chip is on the collective UART, or a phone is on the link, a task can be marked "offload" and the result returns on the same pipe.
-- [ ] Pipe and DataItem. Either use them in one real app or stop advertising them as the data path.
-- [ ] Performance. Step-limit sampling and the existing opt passes are fine. Profile the input task and the draw path before adding more.
+### Resources
+
+- [ ] Master tracks. Which app owns which pool, which pipe, which GPIO. A table, not a comment.
+- [ ] Capability checks at every remaining call site. GPIO, wireless, wake, SD.
+- [ ] Unload drops the shared_ptr before `esp_elf_unload`. Confirm no use-after-free.
+
+### ELF and apps
+
+- [ ] File picker for ELF load. Not a hard-coded "Load test_app".
+- [ ] Install directory. `/sdcard/apps` or the system partition.
+- [ ] Error surface when the ELF is bad. A message, not a crash.
+- [ ] Exported symbols. The app can call the documented host functions. List them.
+- [ ] Desktop builder. The README implies one. It is not in this repo. Either add a stub or remove the claim.
+
+### Offload
+
+- [ ] Companion eval/dsp/build. Confirm a watch app can send a blob and get a result on a pipe.
+- [ ] Confirm-per-item for fetch/push. Deny fs.delete, power.off, shell.
+- [ ] Second chip offload. A task marked "offload" runs on the puppet if the collective link is up.
+- [ ] Phone offload. Same pipe, different transport.
+
+### Pipes and performance
+
+- [ ] One real app uses Pipe and DataItem. Or stop advertising them.
+- [ ] Profile the input task and the draw path. Note the numbers. Do not optimize before that.
 
 ---
 
 ## Scripting (Toplethos)
 
-- [ ] Syscalls for the watch. The VM host needs real entries for DOM ops, sensor reads, file ops, and input injection. Stubs are not enough.
-- [ ] Subsystem API updates. Every new capability (touch, msvg, fs mount) needs a host call the script can reach.
-- [ ] On-device compile stays incomplete. Do not advertise it. Desktop compiles; watch runs bytecode.
+- [ ] Host syscalls. DOM ops, sensor reads, file ops, input injection. Real entries, not stubs.
+- [ ] Every new capability gets a host call. Touch, msvg, fs mount, BT.
+- [ ] On-device compile stays incomplete. Do not advertise it.
 - [ ] Desktop IDE stays separate. This repo consumes `.bvul`.
+- [ ] Bytecode load over UART. RSDOM_TYPE_VM is defined. Confirm a puppet can receive and run it.
 
 ---
 
@@ -81,29 +205,45 @@ Android equivalent: ActivityManager + PackageManager. Arch equivalent: systemd +
 
 Android equivalent: a storage volume with several mountable formats. Arch equivalent: a VFS with FAT, ext, and friends.
 
-- [ ] FAT16/32 mount works. Keep it.
-- [ ] exFAT. Requires an IDF rebuild with `FF_FS_EXFAT`. Needed for files over 4 GiB.
-- [ ] LittleFS. Wrapper exists. Confirm mount and use.
-- [ ] ext4. Superblock and journal check exist. Full write needs lwext4 vendored. Read-only is the default for unfamiliar formats.
-- [ ] MBR and GPT. Probe without mount. `fs list` shows what is there.
-- [ ] USB-C block device. TinyUSB MSC host/device. Same blockdev interface as the SD.
-- [ ] Reformat. Wipe or in-place, task with halt at a chunk boundary. Done enough. Confirm it is reachable from a menu.
-- [ ] Journal parse for ext4. Inode 8, clean/dirty state. Done enough for inspection.
-- [ ] 1 MiB system partition on the on-device flash. For when there is no microSD and a small file must be stored. NVS is for config; this is for files.
-- [ ] aria2. Not in the tree. A download client is useful for the controller claim. Low priority. A simple HTTP GET is enough first.
-- [ ] No auto-format. Ever. Unsupported card is read-only analysis or a prompt.
+### Formats
+
+- [ ] FAT16/32. Works. Keep the path.
+- [ ] exFAT. IDF rebuild with `FF_FS_EXFAT`. Test a file over 4 GiB.
+- [ ] LittleFS. Wrapper exists. Mount, write, read, unmount.
+- [ ] ext4. Superblock and journal check exist. Full write needs lwext4. Read-only is the default.
+- [ ] MBR and GPT. Probe without mount. `fs list` shows partitions.
+- [ ] No auto-format. Unsupported card is read-only analysis or a prompt.
+
+### Transports
+
+- [ ] SD. Mount, eject, poll. Done enough.
+- [ ] USB-C block. TinyUSB MSC host and device. Same blockdev interface.
+- [ ] Reformat. Wipe or in-place. Task with halt at chunk boundary. Reachable from a menu.
+- [ ] Journal parse. ext4 inode 8, clean/dirty. Done enough for inspection.
+
+### System partition
+
+- [ ] 1 MiB on the on-device flash. For when there is no microSD.
+- [ ] Mounted at a fixed path. `/sys` or `/int`.
+- [ ] Small files only. Config, a note, a script. Not media.
+- [ ] Survives a reflash of the app partition. Confirm the partition table.
+
+### Downloads
+
+- [ ] HTTP GET. One function. URL to a file on SD.
+- [ ] aria2. Not in the tree. Low priority. A simple GET is enough first.
 
 ---
 
 ## Sensors
 
 - [ ] MAX30102. BPM and SpO2 work. Motion gate is a threshold. Die temp is not skin temp. Say so in the app.
-- [ ] BMA400. Shake-to-wake works. Confirm on the shipping hardware.
-- [ ] IST8310 magnetometer. BOM only. Driver does not exist.
-- [ ] DS3231 RTC. BOM only. Driver does not exist.
-- [ ] PN532 NFC. BOM only. Driver does not exist.
-- [ ] Global sensor snapshot. `/sensor` should return real numbers, not zeros.
-- [ ] Health app. Overview, graph, live session. Done enough. Export to the phone is the next step.
+- [ ] BMA400. Shake-to-wake works. Confirm on the shipping hardware with one recorded session.
+- [ ] IST8310. BOM only. Driver does not exist. Write or drop from the BOM claim.
+- [ ] DS3231. BOM only. Driver does not exist. Write or drop.
+- [ ] PN532. BOM only. Driver does not exist. Write or drop.
+- [ ] Global snapshot. `/sensor` returns real numbers. Not zeros.
+- [ ] Health export. Phone can pull the RLE or the CSV. Dropdown of writers exists. Confirm one works end to end.
 
 ---
 
@@ -111,43 +251,65 @@ Android equivalent: a storage volume with several mountable formats. Arch equiva
 
 This is under-established.
 
-- [ ] Bluetooth. `CONFIG_BT_ENABLED` is unset. Autoconnect block is parsed only. Enable, advertise, connect, hold a link, sleep window with heartbeat.
-- [ ] WiFi. Conf parser exists. A status screen does not. Connect, show IP, drop.
-- [ ] USB. Serial monitor works. HID host and HID device do not. MSC host/device is a stub.
-- [ ] LoRa. BOM only. No driver.
-- [ ] Collective UART. RSDOM pack exists. Apply and the actual UART write are stubs. Hardware test before calling it supported.
-- [ ] Companion link. USB terminal, capture, media packets, sleep window work. BLE connect is coded; the watch must advertise first.
-- [ ] Remote config. Companion can set boot role and conf vars. Sensor read that returns real values is missing.
+### Bluetooth
+
+- [ ] `CONFIG_BT_ENABLED`. Set it.
+- [ ] Advertise. Name, service UUID.
+- [ ] Connect. Companion can pair and hold.
+- [ ] Sleep window. Watch sleeps. Heartbeat keeps the link.
+- [ ] Heartbeat. Periodic packet. Missed heartbeats drop the link cleanly.
+- [ ] Autoconnect block. Currently parsed only. Make it do something or remove it.
+
+### WiFi
+
+- [ ] Conf parser exists. Status screen does not.
+- [ ] Connect, show IP, drop. One screen.
+- [ ] Scan. List SSIDs. Optional.
+
+### USB
+
+- [ ] Serial monitor works. Keep it.
+- [ ] HID host. Keyboard.
+- [ ] HID device. Watch as keyboard/mouse.
+- [ ] MSC host/device. Block device for the filesystem layer.
+
+### Others
+
+- [ ] LoRa. BOM only. No driver. Do not promise it.
+- [ ] Collective UART. RSDOM pack exists. Apply and the UART write are stubs. Hardware test before calling it supported.
+- [ ] Companion. USB terminal, capture, media, sleep window work. BLE connect is coded. Watch must advertise first.
+- [ ] Remote config. Companion sets boot role and conf vars. Sensor read returns real values.
 
 ---
 
 ## Sleep, wake, heartbeat
 
-- [ ] Wake reasons. Enum and priority exist. Confirm every path that can wake sets the right bit.
-- [ ] ULP force-wake tag. Works. Confirm the BMA400 path on hardware.
-- [ ] Sleep window. Companion can request it. Confirm the watch actually sleeps and wakes on the heartbeat.
-- [ ] Heartbeat over BT. Required for the passive mode where the watch sleeps outside of the heartbeat. Not implemented.
-- [ ] Boot order. Master-first is in. Rescue window is in. Confirm a bad conf does not brick the device.
+- [ ] Wake reasons. Enum and priority exist. Every path that can wake sets the right bit. Audit.
+- [ ] ULP force-wake. Works. Confirm the BMA400 path on hardware.
+- [ ] Sleep window. Companion can request it. Confirm the watch sleeps and wakes on the heartbeat.
+- [ ] Heartbeat over BT. Required for passive mode. Not implemented.
+- [ ] Boot order. Master-first is in. Rescue window is in. Confirm a bad conf does not brick. Serial rescue always available.
+- [ ] Menu-held boot. LCD and encoder only. Confirm it still works.
 
 ---
 
-## Base layer that makes an OS usable
+## Base layer
 
-- [ ] Settings app. Does not exist. Needed for conf vars, brightness, sleep, connections.
-- [ ] Time. RTC or NTP. The clock app should not be wrong after a reboot.
-- [ ] Battery. If the hardware has a fuel gauge, show it. If not, say so.
-- [ ] File manager. File viewer exists. Confirm it can list, open, and delete on the SD.
-- [ ] Installer. No app uploader in this repo. Desktop builder is implied by the README and is not here.
+- [ ] Settings app. Does not exist. Conf vars, brightness, sleep, connections, about.
+- [ ] Time. RTC or NTP. Clock is not wrong after reboot.
+- [ ] Battery. Fuel gauge if present. If not, say so.
+- [ ] File manager. List, open, delete on SD. Confirm.
+- [ ] Installer. No uploader in this repo. Desktop builder is implied. Either add or remove the claim.
 - [ ] Package catalog. oiria-index exists. Confirm a watch can pull an approved package.
-- [ ] Logs. A place to read the last boot and the last error without a serial cable.
+- [ ] Logs. Last boot and last error readable without a serial cable. A screen or a file.
 
 ---
 
 ## Order
 
 1. Touch hit testing and the on-screen keyboard. The UI is unusable without them.
-2. Bluetooth advertise + connect + heartbeat. The companion is half-finished without it.
-3. Settings app and the menu that only lists real apps.
-4. Filesystem: exFAT and the 1 MiB system partition.
+2. Bluetooth advertise, connect, heartbeat. The companion is half-finished without it.
+3. Settings app and a menu that only lists real apps.
+4. Filesystem. exFAT and the 1 MiB system partition.
 5. ELF loader that can install a desktop-built app.
 6. Everything else.
