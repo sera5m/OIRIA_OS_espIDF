@@ -1,0 +1,184 @@
+#include "dplbs.h"
+#include "device_table.h"
+#include "boot_mode_select.h"
+#include "esp_log.h"
+#include "nvs_flash.h"
+#include "esp_pm.h"
+
+/* Existing stage entry points. Declarations only; definitions stay where they are. */
+extern esp_err_t stage_1_encoders(void);
+extern esp_err_t boot_stage2andaHalf(void);
+extern esp_err_t stage_3_spi_set(bool enable);
+extern esp_err_t stage_3_sd_mount(void);
+extern esp_err_t load_ulp(void);
+extern void      startInputTask(void);
+extern void      os_conf_load(const char* path);
+extern void      os_conf_apply_power(void);
+extern void      notification_system_init(void);
+extern void      hr_metrics_init(void);
+extern void      hr_live_init(void);
+extern void      hr_profile_init(void);
+extern void      ble_link_start(void);
+extern void      bootloader_final_app(void);
+extern wake_check_t boot_check_why_awake(void);
+
+#include "os_code/core/rShell/enviroment/env_vars.h"
+/* v_env is EnvConfig, declared in env_vars.h */
+
+static const char* TAG = "dplbs";
+
+const char* dplbs_state_name(dplbs_state_t s) {
+    switch (s) {
+        case DPLBS_S_DEBUG_TERM:     return "debug_term";
+        case DPLBS_S_TIME:           return "time";
+        case DPLBS_S_ULP:            return "ulp";
+        case DPLBS_S_BOOT_REASON:    return "boot_reason";
+        case DPLBS_S_EMERGENCY_EXIT: return "emergency_exit";
+        case DPLBS_S_LIGHT_HW:       return "light_hw";
+        case DPLBS_S_SCREEN:         return "screen";
+        case DPLBS_S_TABLE_CHECK:    return "table_check";
+        case DPLBS_S_MEDIUM_HW:      return "medium_hw";
+        case DPLBS_S_HEAVY_HW:       return "heavy_hw";
+        case DPLBS_S_OPTIONAL:       return "optional";
+        case DPLBS_S_ROLE_RESOLVE:   return "role_resolve";
+        case DPLBS_S_DONE:           return "done";
+        case DPLBS_S_RESCUE:         return "rescue";
+        default:                     return "?";
+    }
+}
+
+/* Default SOLO sequence. Other roles can use a shorter list later. */
+static const dplbs_state_t seq_solo[] = {
+    DPLBS_S_DEBUG_TERM,
+    DPLBS_S_TIME,
+    DPLBS_S_ULP,
+    DPLBS_S_BOOT_REASON,
+    DPLBS_S_EMERGENCY_EXIT,
+    DPLBS_S_LIGHT_HW,
+    DPLBS_S_SCREEN,
+    DPLBS_S_TABLE_CHECK,
+    DPLBS_S_MEDIUM_HW,
+    DPLBS_S_HEAVY_HW,
+    DPLBS_S_OPTIONAL,
+    DPLBS_S_ROLE_RESOLVE,
+};
+static const int seq_solo_n = sizeof(seq_solo) / sizeof(seq_solo[0]);
+
+static void run_state(dplbs_state_t s, dplbs_ctx_t* ctx) {
+    ESP_LOGI(TAG, "state %s", dplbs_state_name(s));
+    switch (s) {
+        case DPLBS_S_DEBUG_TERM:
+            /* Serial rescue is already listening from boot_mode_select.
+               Ensure it is noted. No removal. */
+            ESP_LOGI(TAG, "serial rescue ready (UART0 115200, /bootseq)");
+            break;
+
+        case DPLBS_S_TIME:
+            /* Baseline. RTC later. For now log uptime. */
+            ESP_LOGI(TAG, "time baseline (uptime)");
+            break;
+
+        case DPLBS_S_ULP:
+            load_ulp();
+            break;
+
+        case DPLBS_S_BOOT_REASON: {
+            wake_check_t why = boot_check_why_awake();
+            ctx->wake_primary = (int)why.primary;
+            ESP_LOGI(TAG, "wake primary %d", ctx->wake_primary);
+            break;
+        }
+
+        case DPLBS_S_EMERGENCY_EXIT:
+            /* Menu-held and /bootseq already ran in early path.
+               If user requested rescue, flag is set by caller. */
+            if (ctx->rescue) {
+                ESP_LOGW(TAG, "emergency exit requested");
+            }
+            break;
+
+        case DPLBS_S_LIGHT_HW:
+            /* Buses and light devices. Existing stages. */
+            {
+                esp_pm_config_t pm = {
+                    .max_freq_mhz = v_env.cpuMhzMax,
+                    .min_freq_mhz = v_env.cpuMhzMin,
+                    .light_sleep_enable = false
+                };
+                esp_pm_configure(&pm);
+            }
+            /* Input queue + task are started by caller before dplbs_run,
+               or we note they must be. Encoders and I2C here. */
+            stage_1_encoders();
+            boot_stage2andaHalf();
+            stage_3_spi_set(true);
+            break;
+
+        case DPLBS_S_SCREEN:
+            /* Panel. Existing path brings it up inside later stages / final.
+               Mark critical. If device table says display absent, rescue. */
+            if (device_table_find("st7789") &&
+                device_table_find("st7789")->status != DEV_STATUS_PRESENT) {
+                ESP_LOGW(TAG, "display not present");
+                ctx->rescue = true;
+            }
+            break;
+
+        case DPLBS_S_TABLE_CHECK:
+            device_table_dump();
+            if (device_table_any_critical_failed()) {
+                ctx->rescue = true;
+            }
+            break;
+
+        case DPLBS_S_MEDIUM_HW:
+            stage_3_sd_mount();
+            os_conf_load("/sdcard/conf/os.conf");
+            os_conf_apply_power();
+            notification_system_init();
+            break;
+
+        case DPLBS_S_HEAVY_HW:
+            hr_metrics_init();
+            hr_live_init();
+            hr_profile_init();
+            ble_link_start();
+            break;
+
+        case DPLBS_S_OPTIONAL:
+            /* Virtual devices, extra probes. Placeholder. */
+            ESP_LOGI(TAG, "optional checks");
+            break;
+
+        case DPLBS_S_ROLE_RESOLVE:
+            if (!ctx->rescue) {
+                bootloader_final_app();
+            } else {
+                ESP_LOGW(TAG, "rescue set — skipping app start");
+            }
+            break;
+
+        default:
+            break;
+    }
+}
+
+dplbs_state_t dplbs_run(boot_role_t role, dplbs_ctx_t* ctx) {
+    (void)role; /* per-role sequences later; SOLO is default */
+    if (!ctx) return DPLBS_S_DONE;
+    ctx->early_role = role;
+
+    const dplbs_state_t* seq = seq_solo;
+    int n = seq_solo_n;
+
+    for (int i = 0; i < n; ++i) {
+        dplbs_state_t s = seq[i];
+        ctx->state = s;
+        run_state(s, ctx);
+        if (ctx->rescue && s == DPLBS_S_EMERGENCY_EXIT) {
+            /* Continue so table and medium can still log, but role resolve will skip apps. */
+        }
+    }
+    ctx->state = ctx->rescue ? DPLBS_S_RESCUE : DPLBS_S_DONE;
+    return ctx->state;
+}

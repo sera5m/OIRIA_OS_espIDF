@@ -10,6 +10,7 @@
 #include "os_code/core/com/boot_role.hpp"
 #include "os_code/core/com/boot_mode_select.h"
 #include "os_code/core/com/device_table.h"
+#include "os_code/core/com/dplbs.h"
 #include "os_code/core/com/ble_link.h"
 #include "hardware/drivers/heartMonitor/hr_metrics.h"
 #include "hardware/drivers/heartMonitor/hr_live.h"
@@ -505,24 +506,13 @@ extern "C" void app_main(void) {
     }
 
     startInputTask();
-    stage_1_encoders();
-    boot_stage2andaHalf();
-    stage_3_spi_set(true);
-    stage_3_sd_mount();
 
-    // --- os.conf after SD is up, before role / display / apps ---
-    // Ensures boot_role NVS write is visible to boot_role_resolve() in final app.
-    os_conf_load("/sdcard/conf/os.conf");
-    os_conf_apply_power();
-
-    notification_system_init();
-    hr_metrics_init();
-    hr_live_init();
-    hr_profile_init();
-    load_ulp();
-
-    ble_link_start();
-    bootloader_final_app();
+    /* dplbs: ordered state machine. All former stage calls live inside states.
+       Early path (NVS, device table, wake, mode select, input) stays above. */
+    dplbs_ctx_t bctx = {};
+    bctx.rescue = rescue;
+    dplbs_state_t end = dplbs_run(early_role, &bctx);
+    ESP_LOGI(TAG, "dplbs finished: %s", dplbs_state_name(end));
 }
 
 

@@ -73,6 +73,7 @@ idf_component_register(
         "../os_code/core/rShell/streams/rshell_pump.cpp"
         "../os_code/core/com/boot_role.c"
         "../os_code/core/com/device_table.c"
+        "../os_code/core/com/dplbs.c"
         "../os_code/core/com/rs_collective_uart.c"
         "../os_code/core/com/rs_toplethos_httpd.cpp"
         "../os_code/core/window_env/rs_dom_link.cpp"

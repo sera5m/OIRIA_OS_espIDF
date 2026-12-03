@@ -305,6 +305,40 @@ This is under-established.
 
 ---
 
+
+## Boot system rework (dplbs)
+
+Data-table polymorphic lean boot system. Ordered state machine. Merges /sss, ULP, boot reason, device table, serial rescue. See `os_code/core/com/BOOT_NOTES.md` for pre-rework inventory. Do not remove capabilities.
+
+### Sequence (ordered states)
+
+- [ ] S_DEBUG_TERM. Serial rescue ready immediately. `/bootseq` commands live. UART0 115200.
+- [ ] S_TIME. RTC or uptime baseline. Clock not wrong after this state.
+- [ ] S_ULP. `load_ulp`. Shared state (/sss) can read hour/minute/wake.
+- [ ] S_BOOT_REASON. `boot_check_why_awake`. Result stored, not discarded.
+- [ ] S_EMERGENCY_EXIT. Menu-held or `/bootseq` can abort to rescue. Master-first still holds.
+- [ ] S_LIGHT_HW. Buses (I2C, SPI), encoders, input queue + task. Device table probes that need buses.
+- [ ] S_SCREEN. Panel init. Critical. Failure → stay in rescue, do not continue to apps.
+- [ ] S_TABLE_CHECK. Device table dump. Non-critical absences logged. Critical miss sets rescue.
+- [ ] S_MEDIUM_HW. SD mount, conf load (fallback to NVS if no SD), notifications.
+- [ ] S_HEAVY_HW. HR init, BLE start, other optional radios.
+- [ ] S_OPTIONAL. Extra probes, virtual device registration (phone, second chip).
+- [ ] S_ROLE_RESOLVE. `boot_role_resolve`. May demote. Then app start. Only if no rescue.
+
+### Tables
+
+- [ ] Hardware table: name, category, criticality, probe, roles that care.
+- [ ] Per-role sequence table: SOLO, TYRANT, PUPPET. Ordered stage list.
+- [ ] Runner: walk sequence for current role, consult device table, skip or rescue.
+
+### Preserve
+
+- [ ] Every current call remains reachable (see BOOT_NOTES.md capability list).
+- [ ] Serial rescue always available.
+- [ ] Master-first until role resolve.
+- [ ] Device table add/find/dump.
+- [ ] /sss, ULP force-wake, wake reason enum.
+
 ## Order
 
 1. Touch hit testing and the on-screen keyboard. The UI is unusable without them.
