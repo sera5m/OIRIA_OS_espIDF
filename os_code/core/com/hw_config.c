@@ -8,11 +8,11 @@ typedef struct {
     device_criticality_t crit;
 } hw_override_t;
 
-/* Rescue: screen and one input. SD is optional. */
+/* Rescue: serial only. Screen is pretended if absent. Nothing is critical. */
 static const hw_override_t rescue_ov[] = {
-    { "st7789",  DEV_CRIT_CRITICAL },
-    { "encoder", DEV_CRIT_CRITICAL },
-    { "button",  DEV_CRIT_DEGRADED },
+    { "st7789",  DEV_CRIT_OPTIONAL },
+    { "encoder", DEV_CRIT_OPTIONAL },
+    { "button",  DEV_CRIT_OPTIONAL },
     { "cst816",  DEV_CRIT_OPTIONAL },
     { "sd",      DEV_CRIT_OPTIONAL },
     { "bma400",  DEV_CRIT_OPTIONAL },

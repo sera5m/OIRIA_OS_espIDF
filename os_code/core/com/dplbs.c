@@ -171,12 +171,18 @@ static void run_state(dplbs_state_t s, dplbs_ctx_t* ctx) {
             break;
 
         case DPLBS_S_SCREEN:
-            /* Panel. Existing path brings it up inside later stages / final.
-               Mark critical. If device table says display absent, rescue. */
-            if (device_table_find("st7789") &&
-                device_table_find("st7789")->status != DEV_STATUS_PRESENT) {
-                ESP_LOGW(TAG, "display not present");
-                ctx->rescue = true;
+            /* Screen is only critical if the active config says so.
+               Rescue pretends the screen exists and keeps the serial path. */
+            {
+                const device_entry_t* d = device_table_find("st7789");
+                if (d && d->status != DEV_STATUS_PRESENT) {
+                    if (d->criticality == DEV_CRIT_CRITICAL) {
+                        ESP_LOGW(TAG, "display critical and absent — rescue");
+                        ctx->rescue = true;
+                    } else {
+                        ESP_LOGW(TAG, "display absent — degraded, serial continues");
+                    }
+                }
             }
             break;
 

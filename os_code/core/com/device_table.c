@@ -126,4 +126,9 @@ void device_table_dump(void) {
     }
     if (device_table_any_critical_failed())
         ESP_LOGW(TAG, "critical device missing — rescue path");
+    for (int i = 0; i < g_device_table_count; ++i) {
+        const device_entry_t* e = &g_device_table[i];
+        if (e->criticality == DEV_CRIT_DEGRADED && e->status != DEV_STATUS_PRESENT)
+            ESP_LOGW(TAG, "degraded: %s absent, continuing", e->name);
+    }
 }
