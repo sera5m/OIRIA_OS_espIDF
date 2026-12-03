@@ -191,6 +191,16 @@ Android equivalent: ActivityManager + PackageManager. Arch equivalent: systemd +
 
 ---
 
+
+## Kernel
+
+The scheduler and the resource focus. rshell owns apps. The kernel owns who gets the CPU.
+
+### Performance mode
+
+- [ ] Performance mode. Kernel focuses high resources on only a single task, screen updates, and input. Other apps are paused or closed. Gaming mode. Enter and leave are explicit. Leaving restores the previous set.
+
+---
 ## Scripting (Toplethos)
 
 - [ ] Host syscalls. DOM ops, sensor reads, file ops, input injection. Real entries, not stubs.
@@ -321,6 +331,8 @@ Data-table polymorphic lean boot system. Ordered state machine. Merges /sss, ULP
 - [ ] S_SCREEN. Panel init. Critical. Failure → stay in rescue, do not continue to apps.
 - [ ] S_TABLE_CHECK. Device table dump. Non-critical absences logged. Critical miss sets rescue.
 - [ ] S_ROLE_RESOLVE. After table check. `boot_role_resolve`. May demote. Subsequent stages are role-aware. Apps start only if no rescue.
+- [ ] Recovery options. When a critical device fails, list what is still alive (serial, screen if present, input if present) and offer the paths that work. Do not assume a screen.
+- [ ] Default hardware detection. Probe decides the config if none is set. Bench if only screen and input answer. Shipping if the expected set answers. Handheld if the co-processor answers. Persist the choice.
 - [ ] S_MEDIUM_HW. SD mount, conf load (fallback to NVS if no SD), notifications.
 - [ ] S_HEAVY_HW. HR init, BLE start, other optional radios.
 - [ ] S_OPTIONAL. Extra probes, virtual device registration (phone, second chip).
