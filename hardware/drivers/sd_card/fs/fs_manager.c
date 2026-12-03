@@ -1,5 +1,6 @@
 #include "esp_vfs_fat.h"
 #include "fs_lwext4.h"
+#include "fs_ntfs.h"
 #include "fs_manager.h"
 #include "fs_usb.h"
 #include "fs_probe.h"
@@ -123,7 +124,16 @@ esp_err_t fs_mount_first(fs_volume_t* vol)
             } else {
                 vol->access[i] = FS_ACCESS_RAW;
             }
-        } else if (t == FS_NTFS || t == FS_UNKNOWN) {
+        } else if (t == FS_NTFS) {
+            if (fs_ntfs_mount(vol, &vol->table.parts[i]) == ESP_OK) {
+                vol->access[i] = FS_ACCESS_RO;
+                vol->mounted_index = i;
+                vol->vol_state = FS_VOL_MOUNTED;
+                ESP_LOGI(TAG, "ntfs part %d mounted read-only", i);
+            } else {
+                vol->access[i] = FS_ACCESS_RAW;
+            }
+        } else if (t == FS_UNKNOWN) {
             vol->access[i] = FS_ACCESS_RAW;
         }
     }

@@ -1,6 +1,7 @@
 #include "remote_cmds.h"
 #include "hardware/drivers/sd_card/fs/fs_manager.h"
 #include "hardware/drivers/sd_card/fs/fs_ext4.h"
+#include "hardware/drivers/sd_card/fs/fs_ntfs.h"
 #include "hardware/drivers/sd_card/fs/fs_reformat.h"
 #include "hardware/drivers/sd_card/fs/fs_query.h"
 #include "hardware/drivers/sd_card/fs/fs_http.h"
@@ -146,10 +147,22 @@ bool remote_handle_line(const char *line)
                 esp_err_t e = fs_http_get(url, dest);
                 reply(e == ESP_OK ? "fs: got\r\n" : "fs: get failed\r\n");
             }
+        } else if (strncasecmp(p, "ntfs", 4) == 0) {
+            if (!fs_ntfs_mounted()) { reply("fs: ntfs not mounted\r\n"); }
+            else {
+                ntfs_dir_t dir;
+                if (fs_ntfs_list_root(&dir) != ESP_OK) reply("fs: ntfs list failed\r\n");
+                else for (int i = 0; i < dir.count; ++i) {
+                    char linebuf[96];
+                    snprintf(linebuf, sizeof(linebuf), "%s %llu\r\n",
+                             dir.entries[i].name, (unsigned long long)dir.entries[i].size);
+                    reply(linebuf);
+                }
+            }
         } else if (strncasecmp(p, "sys", 3) == 0) {
             reply(fs_sys_mounted() ? "fs: /sys mounted\r\n" : "fs: /sys absent\r\n");
         } else {
-            reply("err: /fs list|ext4|mount|eject|reformat|query|get|sys\r\n");
+            reply("err: /fs list|ext4|mount|eject|reformat|query|get|sys|ntfs\r\n");
         }
         return true;
     }
