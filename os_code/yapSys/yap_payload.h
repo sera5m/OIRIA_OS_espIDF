@@ -9,8 +9,6 @@
  * duplicate them. Look up the mode there, then look up the limits here.
  */
 #include "yapSys_enums.h"
-#include <string.h>
-#include <strings.h>
 
 typedef struct {
     OFV_Mode     mode;
@@ -44,21 +42,8 @@ static inline const yap_payload_desc_t *yap_payload_get(OFV_Mode m) {
     return &yap_payload_table[m];
 }
 
-/* Resolve an extension (".md", "md", ".JPG") to an OFV mode via g_ofv_ext_map. */
+/* Use the existing map in d_sdc.h. Both ".md" and "md" are accepted.
+   Miss returns OFV_TXT, matching OFV_GetModeFromExt. */
 static inline OFV_Mode yap_mode_from_ext(const char *ext) {
-    if (!ext) return OFV_UNKNOWN;
-    const char *dot = ext;
-    char buf[16];
-    if (ext[0] != '.') {
-        buf[0] = '.';
-        int i = 0;
-        while (ext[i] && i < 14) { buf[i+1] = ext[i]; ++i; }
-        buf[i+1] = 0;
-        dot = buf;
-    }
-    for (size_t i = 0; i < sizeof(g_ofv_ext_map)/sizeof(g_ofv_ext_map[0]); ++i) {
-        if (g_ofv_ext_map[i].ext && strcasecmp(g_ofv_ext_map[i].ext, dot) == 0)
-            return g_ofv_ext_map[i].mode;
-    }
-    return OFV_UNKNOWN;
+    return OFV_GetModeFromExt(ext);
 }
