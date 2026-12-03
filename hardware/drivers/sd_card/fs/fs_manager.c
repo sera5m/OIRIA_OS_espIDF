@@ -1,4 +1,5 @@
 #include "esp_vfs_fat.h"
+#include "fs_lwext4.h"
 #include "fs_manager.h"
 #include "fs_usb.h"
 #include "fs_probe.h"
@@ -113,7 +114,16 @@ esp_err_t fs_mount_first(fs_volume_t* vol)
         if (t == FS_EXFAT) {
             vol->access[i] = FS_ACCESS_RAW;
             ESP_LOGW(TAG, "exFAT detected; mount requires FF_FS_EXFAT=1 rebuild");
-        } else if (t == FS_EXT4 || t == FS_NTFS || t == FS_UNKNOWN) {
+        } else if (t == FS_EXT4) {
+            if (fs_lwext4_mount(vol, &vol->table.parts[i], 0) == ESP_OK) {
+                vol->access[i] = FS_ACCESS_RW;
+                vol->mounted_index = i;
+                vol->vol_state = FS_VOL_MOUNTED;
+                ESP_LOGI(TAG, "ext4 part %d mounted at /ext4/", i);
+            } else {
+                vol->access[i] = FS_ACCESS_RAW;
+            }
+        } else if (t == FS_NTFS || t == FS_UNKNOWN) {
             vol->access[i] = FS_ACCESS_RAW;
         }
     }

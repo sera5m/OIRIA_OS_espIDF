@@ -43,6 +43,29 @@ idf_component_register(
                 "../hardware/drivers/sd_card/fs/fs_block.c"
                 "../hardware/drivers/sd_card/fs/fs_usb.c"
                 "../hardware/drivers/sd_card/fs/fs_ext4.c"
+        "../hardware/drivers/sd_card/fs/fs_lwext4.c"
+        "../third_party/lwext4/src/ext4.c"
+        "../third_party/lwext4/src/ext4_balloc.c"
+        "../third_party/lwext4/src/ext4_bcache.c"
+        "../third_party/lwext4/src/ext4_bitmap.c"
+        "../third_party/lwext4/src/ext4_block_group.c"
+        "../third_party/lwext4/src/ext4_blockdev.c"
+        "../third_party/lwext4/src/ext4_crc32.c"
+        "../third_party/lwext4/src/ext4_debug.c"
+        "../third_party/lwext4/src/ext4_dir.c"
+        "../third_party/lwext4/src/ext4_dir_idx.c"
+        "../third_party/lwext4/src/ext4_extent.c"
+        "../third_party/lwext4/src/ext4_fs.c"
+        "../third_party/lwext4/src/ext4_hash.c"
+        "../third_party/lwext4/src/ext4_ialloc.c"
+        "../third_party/lwext4/src/ext4_inode.c"
+        "../third_party/lwext4/src/ext4_journal.c"
+        "../third_party/lwext4/src/ext4_mbr.c"
+        "../third_party/lwext4/src/ext4_mkfs.c"
+        "../third_party/lwext4/src/ext4_partition.c"
+        "../third_party/lwext4/src/ext4_super.c"
+        "../third_party/lwext4/src/ext4_trans.c"
+        "../third_party/lwext4/src/ext4_xattr.c"
         "../hardware/drivers/sd_card/fs/fs_probe.c"
         "../hardware/drivers/sd_card/fs/fs_partition.c"
         "../hardware/drivers/sd_card/fs/fs_manager.c"
@@ -138,6 +161,7 @@ idf_component_register(
         "../hardware/drivers/psram_std"
         "../os_code/core/notification_sys"
         "../Fboot"
+        "../third_party/lwext4/include"
         "../sss"
     PRIV_REQUIRES
         nvs_flash
@@ -207,4 +231,9 @@ add_custom_command(
     DEPENDS ${HW_REG_SCRIPT} ${HW_REG_INPUTS}
     COMMENT "Regenerating hardware_auto_regtable from hrs_*.h"
     VERBATIM
+)
+
+target_compile_definitions(${COMPONENT_LIB} PRIVATE
+    CONFIG_USE_DEFAULT_CFG=1
+    CONFIG_BLOCK_DEV_CACHE_SIZE=16
 )

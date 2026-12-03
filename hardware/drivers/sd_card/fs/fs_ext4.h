@@ -1,4 +1,4 @@
-/* Decision: ext4 is read-only. Write needs lwext4 and is deferred. */
+/* Inspection path. Read/write mount is fs_lwext4. */
 /*
  * Minimal ext4 reader for analysis. Not a full mount.
  * Reads the superblock and the root directory entries.

@@ -210,7 +210,7 @@ Android equivalent: a storage volume with several mountable formats. Arch equiva
 - [x] FAT16/32. Works. Keep the path.
 - [ ] exFAT. IDF rebuild with `FF_FS_EXFAT`. Test a file over 4 GiB.
 - [x] LittleFS. Wrapper exists. Mount, write, read, unmount. System partition uses it.
-- [x] ext4. Superblock and journal check exist. Decision: read-only. Write needs lwext4 and is deferred.
+- [x] ext4. Inspection path stays. Read/write mount is lwext4 at /ext4/.
 - [x] MBR and GPT. Probe without mount. `fs list` shows partitions.
 - [x] No auto-format. Unsupported card is read-only analysis or a prompt.
 

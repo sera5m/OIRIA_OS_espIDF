@@ -5,8 +5,8 @@
 - **FAT12/16/32.** Mount and format through `esp_vfs_fat`. POSIX via VFS.
 - **Probe.** FAT, exFAT, NTFS, ext4 signatures. No mount required.
 - **MBR and GPT.** Full entry walk.
-- **ext4 read.** Superblock, root directory, journal inode and dirty flag.
-  Write is deferred. Decision is read-only until lwext4 is vendored.
+- **ext4.** Inspection path stays. Read/write mount is lwext4 via `fs_lwext4`.
+  Mounts at `/ext4/` when a partition probes as ext4. Sector size must be 512.
 - **Reformat.** Explicit. Wipe path formats FAT. Reachable as `/fs reformat`.
   In-place path is a stub and will not run.
 - **USB.** Host blockdev ops are compiled. They call the MSC reader when
@@ -21,8 +21,8 @@
 
 - **exFAT mount.** Probe sees the signature. Mount needs `FF_FS_EXFAT 1`
   in the IDF fatfs `ffconf.h` and a rebuild. See `exfat_patch.md`.
-- **ext4 write.** Needs lwext4 pointed at `fs_block`. Read-only is the
-  supported state.
+- **ext4 write.** Wired. `fs_lwext4_mount` registers the block device and
+  mounts. Unmount before eject.
 - **USB host MSC component.** Not in `idf_component.yml` yet. Ops are ready.
 - **Per-file tags.** Type-level tags are real. A tag on one specific file
   is a stub.
