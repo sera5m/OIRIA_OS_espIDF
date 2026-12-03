@@ -1,4 +1,5 @@
 #include "device_table.h"
+#include "hardware_auto_regtable.h"
 #include "esp_log.h"
 #include <string.h>
 
@@ -7,29 +8,10 @@ static const char* TAG = "devtab";
 device_entry_t g_device_table[DEV_TABLE_MAX];
 int            g_device_table_count = 0;
 
-/* Stub probes. Real ones are weak-linked from their drivers.
-   If the driver is not built, the stub returns NOT_FOUND. */
-static esp_err_t probe_bma400(void* ctx) {
-    (void)ctx;
-    /* Real probe lives in bma400_driver. Weak symbol or direct call later. */
-    return ESP_ERR_NOT_FOUND;
-}
-static esp_err_t probe_max30102(void* ctx) { (void)ctx; return ESP_ERR_NOT_FOUND; }
-static esp_err_t probe_st7789(void* ctx)   { (void)ctx; return ESP_ERR_NOT_FOUND; }
-static esp_err_t probe_cst816(void* ctx)   { (void)ctx; return ESP_ERR_NOT_FOUND; }
-static esp_err_t probe_sd(void* ctx)       { (void)ctx; return ESP_ERR_NOT_FOUND; }
-
-const driver_reg_t g_driver_registry[] = {
-    { "st7789",   DEV_CLASS_DISPLAY,  DEV_CRIT_CRITICAL, "panel",          probe_st7789,   NULL },
-    { "cst816",   DEV_CLASS_INPUT,    DEV_CRIT_DEGRADED, "touch",          probe_cst816,   NULL },
-    { "encoder",  DEV_CLASS_INPUT,    DEV_CRIT_DEGRADED, "knob",           NULL,           NULL },
-    { "bma400",   DEV_CLASS_SENSOR,   DEV_CRIT_DEGRADED, "accel, shake",   probe_bma400,   NULL },
-    { "max30102", DEV_CLASS_SENSOR,   DEV_CRIT_OPTIONAL, "hr, spo2",       probe_max30102, NULL },
-    { "sd",       DEV_CLASS_STORAGE,  DEV_CRIT_DEGRADED, "microsd",        probe_sd,       NULL },
-    { "ble",      DEV_CLASS_WIRELESS, DEV_CRIT_OPTIONAL, "bt link",        NULL,           NULL },
-    { "usb_ser",  DEV_CLASS_USB,      DEV_CRIT_OPTIONAL, "serial console", NULL,           NULL },
-};
-const int g_driver_registry_count = sizeof(g_driver_registry) / sizeof(g_driver_registry[0]);
+/* Immutable registry comes from hardware_auto_regtable (generated).
+   Mutable runtime state is g_device_table below. */
+const driver_reg_t* g_driver_registry = g_hw_auto_registry;
+const int           g_driver_registry_count_alias = 0; /* use g_hw_auto_registry_count */
 
 static const char* status_str(device_status_t s) {
     switch (s) {
@@ -55,7 +37,7 @@ esp_err_t device_table_boot(bool* rescue_needed) {
     if (rescue_needed) *rescue_needed = false;
     g_device_table_count = 0;
 
-    for (int i = 0; i < g_driver_registry_count && g_device_table_count < DEV_TABLE_MAX; ++i) {
+    for (int i = 0; i < g_hw_auto_registry_count && g_device_table_count < DEV_TABLE_MAX; ++i) {
         const driver_reg_t* d = &g_driver_registry[i];
         device_entry_t* e = &g_device_table[g_device_table_count++];
         e->name = d->name;

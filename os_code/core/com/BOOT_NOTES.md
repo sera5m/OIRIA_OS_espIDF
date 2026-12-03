@@ -114,3 +114,19 @@ S_BOOT_REASON now:
 - Sets stay_awake when force_wake is true. Later PM/sleep must honor it.
 - Clears ulp_force_tag after read (weak symbol) so the next boot does not see a stale tag.
 - Logs the record. Notification system is not up yet; the ctx is the handoff until MEDIUM.
+
+## Hardware registration (compile-time)
+
+- `hardware/hrs/hrs_<device>.h` — one HRS_ENTRY per peripheral. Immutable description.
+- `scripts/gen_hw_regtable.py` — scans hrs_*.h, writes `os_code/core/com/hardware_auto_regtable.{h,c}`.
+- Regenerated every build (run the script; CMake lists the generated .c).
+- Immutable: g_hw_auto_registry (const).
+- Mutable: g_device_table (runtime status, filled by device_table_boot).
+- Probes are weak stubs returning NOT_FOUND until a driver provides a real probe.
+- Registered: st7789, cst816, encoder, button, bma400, max30102, sd, ble, usb_ser, lora1262.
+
+## Per-role sequences
+
+- SOLO: full path including screen.
+- TYRANT: same as SOLO (collective link is a later optional).
+- PUPPET: skips screen. Table check and role resolve still run.

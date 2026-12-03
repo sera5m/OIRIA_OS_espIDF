@@ -64,6 +64,38 @@ static const dplbs_state_t seq_solo[] = {
 };
 static const int seq_solo_n = sizeof(seq_solo) / sizeof(seq_solo[0]);
 
+/* TYRANT: same early path, collective link matters; screen still wanted. */
+static const dplbs_state_t seq_tyrant[] = {
+    DPLBS_S_DEBUG_TERM,
+    DPLBS_S_TIME,
+    DPLBS_S_ULP,
+    DPLBS_S_BOOT_REASON,
+    DPLBS_S_EMERGENCY_EXIT,
+    DPLBS_S_LIGHT_HW,
+    DPLBS_S_SCREEN,
+    DPLBS_S_TABLE_CHECK,
+    DPLBS_S_ROLE_RESOLVE,
+    DPLBS_S_MEDIUM_HW,
+    DPLBS_S_HEAVY_HW,
+    DPLBS_S_OPTIONAL,
+};
+static const int seq_tyrant_n = sizeof(seq_tyrant) / sizeof(seq_tyrant[0]);
+
+/* PUPPET: headless. Skip screen. Table check still runs. */
+static const dplbs_state_t seq_puppet[] = {
+    DPLBS_S_DEBUG_TERM,
+    DPLBS_S_TIME,
+    DPLBS_S_ULP,
+    DPLBS_S_BOOT_REASON,
+    DPLBS_S_EMERGENCY_EXIT,
+    DPLBS_S_LIGHT_HW,
+    DPLBS_S_TABLE_CHECK,
+    DPLBS_S_ROLE_RESOLVE,
+    DPLBS_S_MEDIUM_HW,
+    DPLBS_S_OPTIONAL,
+};
+static const int seq_puppet_n = sizeof(seq_puppet) / sizeof(seq_puppet[0]);
+
 static void run_state(dplbs_state_t s, dplbs_ctx_t* ctx) {
     ESP_LOGI(TAG, "state %s", dplbs_state_name(s));
     switch (s) {
@@ -187,12 +219,13 @@ static void run_state(dplbs_state_t s, dplbs_ctx_t* ctx) {
 }
 
 dplbs_state_t dplbs_run(boot_role_t role, dplbs_ctx_t* ctx) {
-    (void)role; /* per-role sequences later; SOLO is default */
     if (!ctx) return DPLBS_S_DONE;
     ctx->early_role = role;
 
     const dplbs_state_t* seq = seq_solo;
     int n = seq_solo_n;
+    if (role == BOOT_ROLE_TYRANT) { seq = seq_tyrant; n = seq_tyrant_n; }
+    else if (role == BOOT_ROLE_PUPPET) { seq = seq_puppet; n = seq_puppet_n; }
 
     for (int i = 0; i < n; ++i) {
         dplbs_state_t s = seq[i];

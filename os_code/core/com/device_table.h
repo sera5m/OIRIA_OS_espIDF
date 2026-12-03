@@ -71,9 +71,9 @@ typedef struct {
 
 #define DEV_TABLE_MAX 32
 
-/* Compile-time list. Defined in device_table.c. */
-extern const driver_reg_t g_driver_registry[];
-extern const int          g_driver_registry_count;
+/* Compile-time list. Points at the generated hardware_auto_regtable. */
+extern const driver_reg_t* g_driver_registry;
+extern const int           g_hw_auto_registry_count;
 
 /* Runtime table. */
 extern device_entry_t     g_device_table[DEV_TABLE_MAX];
