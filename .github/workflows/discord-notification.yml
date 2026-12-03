@@ -26,6 +26,34 @@ jobs:
           SHORT_SHA=$(git rev-parse --short HEAD)
           echo "short_sha=$SHORT_SHA" >> $GITHUB_OUTPUT
 
+      - name: Count lines (cloc)
+        id: cloc
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq cloc
+          # Ignore all Markdown and any KiCad / hardware-design subdirectory.
+          # --exclude-ext=md drops every .md file.
+          # --exclude-dir drops kicad trees (case variants + the device_info HW tree).
+          cloc . \
+            --exclude-ext=md \
+            --exclude-dir=kicad,KiCad,KiCad_Custom_Parts,device_info,.git \
+            --quiet \
+            --md \
+            > /tmp/cloc.md || true
+          # Plain summary for the webhook (Discord prefers a short block).
+          cloc . \
+            --exclude-ext=md \
+            --exclude-dir=kicad,KiCad,KiCad_Custom_Parts,device_info,.git \
+            --quiet \
+            > /tmp/cloc.txt || true
+          # Keep the message under Discord's limit: last 25 lines is the table.
+          SUMMARY=$(tail -n 25 /tmp/cloc.txt)
+          {
+            echo "summary<<EOF"
+            echo "$SUMMARY"
+            echo "EOF"
+          } >> $GITHUB_OUTPUT
+
       - name: Send Custom Discord Message
         uses: Ilshidur/action-discord@master
         env:
@@ -36,12 +64,17 @@ jobs:
             🎨 **Commit:** `${{ steps.details.outputs.short_sha }}` - ${{ github.event.head_commit.message }}
             👤 **Author:** ${{ github.actor }}
             📊 **Line Changes:** ${{ steps.details.outputs.stats_summary }}
-            
+
             📂 **Changed Files:**
             ```
             \${{ steps.details.outputs.files_list }}
             ```
-            
+
+            📏 **cloc** (no .md, no kicad):
+            ```
+            \${{ steps.cloc.outputs.summary }}
+            ```
+
             ```
              /\_/\  
             ( o.o )  help i am stuck inside the computer
