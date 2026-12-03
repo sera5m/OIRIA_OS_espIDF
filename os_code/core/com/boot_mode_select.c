@@ -1,4 +1,5 @@
 #include "boot_mode_select.h"
+#include "hw_config.h"
 #include "hardware/wiring/wiring.h"
 #include "hardware/drivers/lcd/st7789v2/lcDriver.h"
 #include "hardware/drivers/lcd/fonts/font_avr_classics.h"
@@ -246,6 +247,8 @@ bool boot_serial_handle_line(const char *line, boot_role_t *out_role)
         serial_write("  /bootseq status\r\n");
         serial_write("  /bootseq setconfvar mode <default|collaborative|helper|solo|tyrant|puppet>\r\n");
         serial_write("  /bootseq getconfvar mode\r\n");
+        serial_write("  /bootseq setconfvar hwcfg <rescue|bench|shipping|xl|handheld>\r\n");
+        serial_write("  /bootseq getconfvar hwcfg\r\n");
         serial_write("  /bootseq shutdown\r\n");
         serial_write("  /bootseq flash\r\n");
         return false;
@@ -290,6 +293,10 @@ bool boot_serial_handle_line(const char *line, boot_role_t *out_role)
             else
                 snprintf(buf, sizeof(buf), "mode=(unset)\r\n");
             serial_write(buf);
+        } else if (strncasecmp(p, "hwcfg", 5) == 0) {
+            char buf[48];
+            snprintf(buf, sizeof(buf), "hwcfg=%s\r\n", hw_config_name(hw_config_get()));
+            serial_write(buf);
         } else {
             serial_write("err: unknown var\r\n");
         }
@@ -312,6 +319,16 @@ bool boot_serial_handle_line(const char *line, boot_role_t *out_role)
             snprintf(buf, sizeof(buf), "ok mode=%s\r\n", boot_role_name(r));
             serial_write(buf);
             if (out_role) *out_role = r;
+            return true;
+        }
+        if (strncasecmp(p, "hwcfg", 5) == 0) {
+            p += 5;
+            while (*p == ' ') p++;
+            hw_config_t c = hw_config_from_name(p);
+            hw_config_set(c);
+            char buf[48];
+            snprintf(buf, sizeof(buf), "ok hwcfg=%s\r\n", hw_config_name(c));
+            serial_write(buf);
             return true;
         }
         serial_write("err: unknown var\r\n");

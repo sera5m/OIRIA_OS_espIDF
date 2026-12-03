@@ -1,4 +1,5 @@
 #include "device_table.h"
+#include "hw_config.h"
 #include "hardware_auto_regtable.h"
 #include "esp_log.h"
 #include <string.h>
@@ -42,7 +43,11 @@ esp_err_t device_table_boot(bool* rescue_needed) {
         device_entry_t* e = &g_device_table[g_device_table_count++];
         e->name = d->name;
         e->class_ = d->class_;
-        e->criticality = d->criticality;
+        device_criticality_t ov;
+        if (hw_config_crit(hw_config_get(), d->name, &ov))
+            e->criticality = ov;
+        else
+            e->criticality = d->criticality;
         e->detail = d->does;
         e->flags = 0;
 
@@ -59,7 +64,7 @@ esp_err_t device_table_boot(bool* rescue_needed) {
             e->status = DEV_STATUS_ERROR;
         }
 
-        if (e->status != DEV_STATUS_PRESENT && d->criticality == DEV_CRIT_CRITICAL) {
+        if (e->status != DEV_STATUS_PRESENT && e->criticality == DEV_CRIT_CRITICAL) {
             ESP_LOGE(TAG, "critical %s failed", d->name);
             if (rescue_needed) *rescue_needed = true;
         }
@@ -107,6 +112,9 @@ bool device_table_any_critical_failed(void) {
 }
 
 void device_table_dump(void) {
+    ESP_LOGI(TAG, "hw config: %s", hw_config_name(hw_config_get()));
+    if (hw_config_get() == HW_CFG_BENCH)
+        ESP_LOGW(TAG, "bench: bare hardware, missing devices are expected");
     ESP_LOGI(TAG, "=== device table (%d) ===", g_device_table_count);
     for (int i = 0; i < g_device_table_count; ++i) {
         const device_entry_t* e = &g_device_table[i];

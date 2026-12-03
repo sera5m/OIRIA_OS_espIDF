@@ -100,6 +100,7 @@ idf_component_register(
         "../os_code/core/rShell/streams/rshell_pump.cpp"
         "../os_code/core/com/boot_role.c"
         "../os_code/core/com/device_table.c"
+        "../os_code/core/com/hw_config.c"
         "../os_code/core/com/dplbs.c"
         "../os_code/core/com/hardware_auto_regtable.c"
         "../os_code/core/com/rs_collective_uart.c"
