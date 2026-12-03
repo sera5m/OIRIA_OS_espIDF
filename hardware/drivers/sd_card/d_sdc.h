@@ -28,7 +28,9 @@
         OFV_CANVAS_ANIM_REPLAY, //REPLAY an animation made on device by shapes in the canvas object. future use
         OFV_RAW, //raw file types  that are application specific
         OFV_RSHELL_SPECIAL,
-         OFV_COUNT
+        OFV_UNKNOWN, //TODO: MAKE DEFAULT FOR FILES WE DON'T KNOW! (and knowing me i'll want it to do parametric analysis)
+        OFV_CUSTOM, //users or me define this. special rules for this type. like how linux will have default openers for it
+        OFV_COUNT
 }OFV_Mode; 
         
         
