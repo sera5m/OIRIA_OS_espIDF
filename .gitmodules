@@ -1,3 +1,6 @@
 [submodule "third_party/toplethos-lang"]
 	path = third_party/toplethos-lang
 	url = https://github.com/sera5m/toplethos-lang
+[submodule "third_party/lwext4"]
+	path = third_party/lwext4
+	url = https://github.com/gkostka/lwext4
