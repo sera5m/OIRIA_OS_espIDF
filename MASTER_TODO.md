@@ -320,10 +320,10 @@ Data-table polymorphic lean boot system. Ordered state machine. Merges /sss, ULP
 - [ ] S_LIGHT_HW. Buses (I2C, SPI), encoders, input queue + task. Device table probes that need buses.
 - [ ] S_SCREEN. Panel init. Critical. Failure → stay in rescue, do not continue to apps.
 - [ ] S_TABLE_CHECK. Device table dump. Non-critical absences logged. Critical miss sets rescue.
+- [ ] S_ROLE_RESOLVE. After table check. `boot_role_resolve`. May demote. Subsequent stages are role-aware. Apps start only if no rescue.
 - [ ] S_MEDIUM_HW. SD mount, conf load (fallback to NVS if no SD), notifications.
 - [ ] S_HEAVY_HW. HR init, BLE start, other optional radios.
 - [ ] S_OPTIONAL. Extra probes, virtual device registration (phone, second chip).
-- [ ] S_ROLE_RESOLVE. `boot_role_resolve`. May demote. Then app start. Only if no rescue.
 
 ### Tables
 

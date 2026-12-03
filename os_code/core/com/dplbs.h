@@ -6,8 +6,8 @@
  *
  * Sequence (default SOLO):
  *   DEBUG_TERM → TIME → ULP → BOOT_REASON → EMERGENCY_EXIT →
- *   LIGHT_HW → SCREEN → TABLE_CHECK → MEDIUM_HW → HEAVY_HW →
- *   OPTIONAL → ROLE_RESOLVE
+ *   LIGHT_HW → SCREEN → TABLE_CHECK → ROLE_RESOLVE →
+ *   MEDIUM_HW → HEAVY_HW → OPTIONAL
  *
  * Per-role sequences can skip or reorder. Runner consults device table.
  */

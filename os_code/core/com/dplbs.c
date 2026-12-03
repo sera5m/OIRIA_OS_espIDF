@@ -57,10 +57,10 @@ static const dplbs_state_t seq_solo[] = {
     DPLBS_S_LIGHT_HW,
     DPLBS_S_SCREEN,
     DPLBS_S_TABLE_CHECK,
+    DPLBS_S_ROLE_RESOLVE,
     DPLBS_S_MEDIUM_HW,
     DPLBS_S_HEAVY_HW,
     DPLBS_S_OPTIONAL,
-    DPLBS_S_ROLE_RESOLVE,
 };
 static const int seq_solo_n = sizeof(seq_solo) / sizeof(seq_solo[0]);
 

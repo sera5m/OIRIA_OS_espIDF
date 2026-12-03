@@ -100,3 +100,9 @@ Other capabilities present:
   - ROLE_RESOLVE: bootloader_final_app unless rescue.
 - No capability removed. Every former call is still invoked from a state or from the early path.
 - Per-role sequences and conf fallback are noted as next. SOLO sequence is the default.
+
+## Order change (role resolve)
+
+Role resolve moved to immediately after table check.
+Medium, heavy, and optional now run with a resolved role.
+Rescue still skips app start inside ROLE_RESOLVE.
