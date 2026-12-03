@@ -311,14 +311,46 @@ void File_Viewer_App::apply_filter() {
     }
     std::string q = search_query;
     for (char& c : q) c = (char)tolower((unsigned char)c);
+
+    OFV_Mode want_mode = OFV_COUNT;
+    uint32_t want_tag = 0;
+    const char* name_sub = q.c_str();
+    if (q.rfind("type:", 0) == 0) {
+        name_sub = "";
+        const char* v = q.c_str() + 5;
+        if (!strncmp(v, "img", 3)) want_mode = OFV_IMG;
+        else if (!strncmp(v, "txt", 3)) want_mode = OFV_TXT;
+        else if (!strncmp(v, "audio", 5)) want_mode = OFV_AUDIO;
+        else if (!strncmp(v, "video", 5)) want_mode = OFV_VIDEO;
+        else if (!strncmp(v, "web", 3)) want_mode = OFV_WEBPAGE;
+        else if (!strncmp(v, "raw", 3)) want_mode = OFV_RAW;
+    } else if (q.rfind("tag:", 0) == 0) {
+        name_sub = "";
+        const char* v = q.c_str() + 4;
+        if (!strncmp(v, "sensitive", 9)) want_tag = fsattr_sensitive;
+        else if (!strncmp(v, "system", 6)) want_tag = fsattr_system;
+        else if (!strncmp(v, "heavy", 5)) want_tag = fsattr_heavy;
+        else if (!strncmp(v, "code", 4)) want_tag = fsattr_code;
+        else if (!strncmp(v, "media", 5)) want_tag = fsattr_media;
+    }
+
     for (const auto& e : directory_entries) {
         if (e.name == "[Create]" || e.name == "[Search]" || e.name == "..") {
             filtered_entries.push_back(e);
             continue;
         }
-        std::string n = e.name;
-        for (char& c : n) c = (char)tolower((unsigned char)c);
-        if (n.find(q) != std::string::npos) filtered_entries.push_back(e);
+        if (want_mode != OFV_COUNT && e.type != want_mode) continue;
+        if (want_tag) {
+            const char* ext = strrchr(e.name.c_str(), '.');
+            uint32_t tags = OFV_GetAttrsFromExt(ext ? ext : "");
+            if ((tags & want_tag) == 0) continue;
+        }
+        if (name_sub[0]) {
+            std::string n = e.name;
+            for (char& c : n) c = (char)tolower((unsigned char)c);
+            if (n.find(name_sub) == std::string::npos) continue;
+        }
+        filtered_entries.push_back(e);
     }
 }
 

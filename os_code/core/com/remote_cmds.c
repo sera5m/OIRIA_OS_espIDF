@@ -1,6 +1,10 @@
 #include "remote_cmds.h"
 #include "hardware/drivers/sd_card/fs/fs_manager.h"
 #include "hardware/drivers/sd_card/fs/fs_ext4.h"
+#include "hardware/drivers/sd_card/fs/fs_reformat.h"
+#include "hardware/drivers/sd_card/fs/fs_query.h"
+#include "hardware/drivers/sd_card/fs/fs_http.h"
+#include "hardware/drivers/sd_card/fs/fs_sys.h"
 #include "boot_mode_select.h"
 #include "driver/uart.h"
 #include "esp_log.h"
@@ -93,8 +97,59 @@ bool remote_handle_line(const char *line)
             const char *t = p + 5; while (*t == ' ') t++;
             esp_err_t e = fs_eject(s_last_vol, *t ? t : "sd");
             reply(e == ESP_OK ? "fs: ejected\r\n" : "fs: eject failed\r\n");
+        } else if (strncasecmp(p, "reformat", 8) == 0) {
+            const char *t = p + 8; while (*t == ' ') t++;
+            fs_type_t to = FS_FAT32;
+            if (strncasecmp(t, "fat16", 5) == 0) to = FS_FAT16;
+            else if (strncasecmp(t, "fat12", 5) == 0) to = FS_FAT12;
+            esp_err_t e = fs_reformat_wipe("sd", to);
+            reply(e == ESP_OK ? "fs: reformat done\r\n" : "fs: reformat failed\r\n");
+        } else if (strncasecmp(p, "query", 5) == 0) {
+            const char *t = p + 5; while (*t == ' ') t++;
+            OFV_Mode mode = OFV_COUNT;
+            uint32_t tags = 0;
+            const char *name = NULL;
+            if (strncasecmp(t, "type:", 5) == 0) {
+                t += 5;
+                if (strncasecmp(t, "img", 3) == 0) mode = OFV_IMG;
+                else if (strncasecmp(t, "txt", 3) == 0) mode = OFV_TXT;
+                else if (strncasecmp(t, "audio", 5) == 0) mode = OFV_AUDIO;
+                else if (strncasecmp(t, "video", 5) == 0) mode = OFV_VIDEO;
+            } else if (strncasecmp(t, "tag:", 4) == 0) {
+                t += 4;
+                if (strncasecmp(t, "sensitive", 9) == 0) tags = fsattr_sensitive;
+                else if (strncasecmp(t, "system", 6) == 0) tags = fsattr_system;
+                else if (strncasecmp(t, "heavy", 5) == 0) tags = fsattr_heavy;
+                else if (strncasecmp(t, "code", 4) == 0) tags = fsattr_code;
+            } else if (*t) {
+                name = t;
+            }
+            fs_query_hit_t hits[16];
+            int n = fs_query("/sdcard", name, mode, tags, hits, 16);
+            if (n == 0) reply("fs: no matches\r\n");
+            for (int i = 0; i < n; ++i) {
+                char linebuf[200];
+                snprintf(linebuf, sizeof(linebuf), "%s\r\n", hits[i].path);
+                reply(linebuf);
+            }
+        } else if (strncasecmp(p, "get", 3) == 0) {
+            const char *t = p + 3; while (*t == ' ') t++;
+            const char *sp = strchr(t, ' ');
+            if (!sp) { reply("err: /fs get <url> <path>\r\n"); }
+            else {
+                char url[160];
+                int ulen = (int)(sp - t);
+                if (ulen > 159) ulen = 159;
+                memcpy(url, t, ulen); url[ulen] = 0;
+                const char *dest = sp + 1;
+                while (*dest == ' ') dest++;
+                esp_err_t e = fs_http_get(url, dest);
+                reply(e == ESP_OK ? "fs: got\r\n" : "fs: get failed\r\n");
+            }
+        } else if (strncasecmp(p, "sys", 3) == 0) {
+            reply(fs_sys_mounted() ? "fs: /sys mounted\r\n" : "fs: /sys absent\r\n");
         } else {
-            reply("err: /fs list|ext4|mount|eject\r\n");
+            reply("err: /fs list|ext4|mount|eject|reformat|query|get|sys\r\n");
         }
         return true;
     }

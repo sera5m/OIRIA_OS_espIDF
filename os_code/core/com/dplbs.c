@@ -1,4 +1,5 @@
 #include "dplbs.h"
+#include "hardware/drivers/sd_card/fs/fs_sys.h"
 #include "device_table.h"
 #include "boot_mode_select.h"
 #include "esp_log.h"
@@ -187,6 +188,7 @@ static void run_state(dplbs_state_t s, dplbs_ctx_t* ctx) {
             break;
 
         case DPLBS_S_MEDIUM_HW:
+            fs_sys_mount();
             stage_3_sd_mount();
             os_conf_load("/sdcard/conf/os.conf");
             os_conf_apply_power();

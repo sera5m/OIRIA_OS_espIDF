@@ -207,30 +207,30 @@ Android equivalent: a storage volume with several mountable formats. Arch equiva
 
 ### Formats
 
-- [ ] FAT16/32. Works. Keep the path.
+- [x] FAT16/32. Works. Keep the path.
 - [ ] exFAT. IDF rebuild with `FF_FS_EXFAT`. Test a file over 4 GiB.
-- [ ] LittleFS. Wrapper exists. Mount, write, read, unmount.
-- [ ] ext4. Superblock and journal check exist. Full write needs lwext4. Read-only is the default.
-- [ ] MBR and GPT. Probe without mount. `fs list` shows partitions.
-- [ ] No auto-format. Unsupported card is read-only analysis or a prompt.
+- [x] LittleFS. Wrapper exists. Mount, write, read, unmount. System partition uses it.
+- [x] ext4. Superblock and journal check exist. Decision: read-only. Write needs lwext4 and is deferred.
+- [x] MBR and GPT. Probe without mount. `fs list` shows partitions.
+- [x] No auto-format. Unsupported card is read-only analysis or a prompt.
 
 ### Transports
 
-- [ ] SD. Mount, eject, poll. Done enough.
+- [x] SD. Mount, eject, poll. Done enough.
 - [ ] USB-C block. TinyUSB MSC host and device. Same blockdev interface.
-- [ ] Reformat. Wipe or in-place. Task with halt at chunk boundary. Reachable from a menu.
-- [ ] Journal parse. ext4 inode 8, clean/dirty. Done enough for inspection.
+- [x] Reformat. Wipe path works. Reachable as `/fs reformat`. In-place is a stub.
+- [x] Journal parse. ext4 inode 8, clean/dirty. Done enough for inspection.
 
 ### System partition
 
-- [ ] 1 MiB on the on-device flash. For when there is no microSD.
-- [ ] Mounted at a fixed path. `/sys` or `/int`.
-- [ ] Small files only. Config, a note, a script. Not media.
+- [x] 1 MiB on the on-device flash. For when there is no microSD. `sys` partition in partitions.csv.
+- [x] Mounted at a fixed path. `/sys`. LittleFS, from S_MEDIUM_HW.
+- [x] Small files only. Config, a note, a script. Not media.
 - [ ] Survives a reflash of the app partition. Confirm the partition table.
 
 ### Downloads
 
-- [ ] HTTP GET. One function. URL to a file on SD.
+- [x] HTTP GET. One function. URL to a file on SD. `/fs get`.
 - [ ] aria2. Not in the tree. Low priority. A simple GET is enough first.
 
 ---

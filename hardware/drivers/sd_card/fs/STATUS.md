@@ -6,22 +6,30 @@
 - **Probe.** FAT, exFAT, NTFS, ext4 signatures. No mount required.
 - **MBR and GPT.** Full entry walk.
 - **ext4 read.** Superblock, root directory, journal inode and dirty flag.
-- **Reformat.** Explicit. Wipe path formats FAT. In-place path stages the
-  lower half to the upper half in PSRAM chunks, formats, copies back.
-  Halt checked between chunks.
+  Write is deferred. Decision is read-only until lwext4 is vendored.
+- **Reformat.** Explicit. Wipe path formats FAT. Reachable as `/fs reformat`.
+  In-place path is a stub and will not run.
 - **USB.** Host blockdev ops are compiled. They call the MSC reader when
   the component is present; otherwise they return not supported.
-  Device claim/release enforces mutual exclusion with host mount.
 - **LittleFS.** Mount and format when the component is in the build.
+  The 1 MiB `sys` partition mounts at `/sys` from `S_MEDIUM_HW`.
+- **Query.** `fs_query` walks a root and filters by name, OFV mode, or tag.
+  Fileviewer search accepts `type:` and `tag:`. `/fs query` does the same.
+- **HTTP GET.** `fs_http_get(url, path)` and `/fs get`. aria2 is not here.
 
 ## Still external
 
-- **exFAT mount.** Needs `FF_FS_EXFAT 1` in the IDF fatfs `ffconf.h`.
-- **ext4 write.** Needs lwext4 pointed at `fs_block`.
+- **exFAT mount.** Probe sees the signature. Mount needs `FF_FS_EXFAT 1`
+  in the IDF fatfs `ffconf.h` and a rebuild. See `exfat_patch.md`.
+- **ext4 write.** Needs lwext4 pointed at `fs_block`. Read-only is the
+  supported state.
 - **USB host MSC component.** Not in `idf_component.yml` yet. Ops are ready.
+- **Per-file tags.** Type-level tags are real. A tag on one specific file
+  is a stub.
 
 ## Rules
 
 - No auto-format on the boot path.
 - Reformat checks the probed type before it runs.
 - Unknown filesystems stay raw.
+- `/sys` is for small files. Not media.
