@@ -315,7 +315,7 @@ Data-table polymorphic lean boot system. Ordered state machine. Merges /sss, ULP
 - [ ] S_DEBUG_TERM. Serial rescue ready immediately. `/bootseq` commands live. UART0 115200.
 - [ ] S_TIME. RTC or uptime baseline. Clock not wrong after this state.
 - [ ] S_ULP. `load_ulp`. Shared state (/sss) can read hour/minute/wake.
-- [ ] S_BOOT_REASON. `boot_check_why_awake`. Result stored, not discarded.
+- [x] S_BOOT_REASON. `boot_check_why_awake`. Full record stored (primary, reasons, force, ulp_raw). stay_awake set on force. ULP force tag cleared after read.
 - [ ] S_EMERGENCY_EXIT. Menu-held or `/bootseq` can abort to rescue. Master-first still holds.
 - [ ] S_LIGHT_HW. Buses (I2C, SPI), encoders, input queue + task. Device table probes that need buses.
 - [ ] S_SCREEN. Panel init. Critical. Failure → stay in rescue, do not continue to apps.

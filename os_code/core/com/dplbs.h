@@ -42,8 +42,13 @@ typedef struct {
     dplbs_state_t state;
     bool          rescue;
     boot_role_t   early_role;
-    /* wake reason stored so it is not discarded */
+    /* full wake record so later states can act on it */
     int           wake_primary;
+    uint32_t      wake_reasons;
+    bool          force_wake;
+    uint8_t       ulp_raw;
+    /* set when force_wake: later PM / sleep must not re-enter until handled */
+    bool          stay_awake;
 } dplbs_ctx_t;
 
 /* Run the sequence for the given role. Returns final state.

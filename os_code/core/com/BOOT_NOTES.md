@@ -106,3 +106,11 @@ Other capabilities present:
 Role resolve moved to immediately after table check.
 Medium, heavy, and optional now run with a resolved role.
 Rescue still skips app start inside ROLE_RESOLVE.
+
+## Boot reason expansion
+
+S_BOOT_REASON now:
+- Stores full wake_check_t fields in dplbs_ctx (primary, reasons, force_wake, ulp_raw).
+- Sets stay_awake when force_wake is true. Later PM/sleep must honor it.
+- Clears ulp_force_tag after read (weak symbol) so the next boot does not see a stale tag.
+- Logs the record. Notification system is not up yet; the ctx is the handoff until MEDIUM.

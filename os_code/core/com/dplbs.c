@@ -84,8 +84,31 @@ static void run_state(dplbs_state_t s, dplbs_ctx_t* ctx) {
 
         case DPLBS_S_BOOT_REASON: {
             wake_check_t why = boot_check_why_awake();
-            ctx->wake_primary = (int)why.primary;
-            ESP_LOGI(TAG, "wake primary %d", ctx->wake_primary);
+            ctx->wake_primary  = (int)why.primary;
+            ctx->wake_reasons  = why.reasons;
+            ctx->force_wake    = why.force_wake;
+            ctx->ulp_raw       = why.ulp_raw;
+            ctx->stay_awake    = why.force_wake;
+            ESP_LOGI(TAG, "wake primary=%d reasons=0x%lx force=%d stay_awake=%d",
+                     ctx->wake_primary, (unsigned long)ctx->wake_reasons,
+                     ctx->force_wake, ctx->stay_awake);
+
+            /* Clear ULP force tag after we have consumed it, so next boot
+               does not see a stale shake/force. Weak: safe if ULP not linked. */
+            {
+                extern uint8_t ulp_force_tag __attribute__((weak));
+                if (&ulp_force_tag && ulp_force_tag) {
+                    ESP_LOGI(TAG, "clearing ulp_force_tag 0x%02x", ulp_force_tag);
+                    ulp_force_tag = 0;
+                }
+            }
+
+            /* Feed a one-line note into the log that later states and
+               /sss readers can key off. Notification system is not up yet
+               (it starts in MEDIUM); the stored ctx is the handoff. */
+            if (ctx->force_wake) {
+                ESP_LOGW(TAG, "force_wake: stay awake until reason handled");
+            }
             break;
         }
 
