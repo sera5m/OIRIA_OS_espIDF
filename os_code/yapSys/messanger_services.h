@@ -1,3 +1,18 @@
+#pragma once
+#include "yapSys_enums.h"
+#include <vector>
+#include <cstdint>
+
+typedef enum {
+    SVC_RAW = 0,
+    SVC_SIRRCS,
+    SVC_IRC,
+    SVC_EMAIL,
+    SVC_SMS,
+    SVC_DISCORD,
+    SVC_COUNT
+} msg_service_builtin_t;
+
 typedef uint16_t msg_service_id_t;   //built-ins < SVC_COUNT, user ones >= SVC_COUNT
 
 typedef struct {

@@ -28,3 +28,14 @@ When sending a message, it'll be shown the estimated time over that protocol.
 What I mean is some payloads can only be sent over some pipes without override
 
 But yeah I was gonna use a comparability lut, then a second lut for "overrides" (like you can send an image over lora.... But it'll take forever)
+## Three layers
+
+1. Hardware awareness (`yapSys_enums.h`). Comm types, speeds, latency, and the compat matrix (protocol × OFV mode).
+2. Payload (`yap_payload.h`). Per OFV mode: size budgets, split chunk, preferred framing. Extensions still come from `g_ofv_ext_map`.
+3. Services (`messanger_services.h`). Built-in list plus a dynamic register for internet messengers. Each service declares the transports it can use.
+
+## Sort by payload
+
+`yap_sort_routes(mode, size, out, max)` walks the service list, keeps the ones whose transports can carry that mode, applies the size budget, estimates seconds from `TransmitterSpeeds`, and ranks fastest first. Override is flagged. Split is flagged when the payload is larger than the chunk.
+
+Send is a stub. The sorter only ranks.
