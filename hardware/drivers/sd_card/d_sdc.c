@@ -22,15 +22,7 @@ static int str_ieq(const char* a, const char* b) {
  * read-only. Both ".ext" and "ext" are accepted.
  */
 const OFV_ExtMap* OFV_GetEntryFromExt(const char* ext) {
-    if (!ext || !*ext) return NULL;
-
-    const char* key = (*ext == '.') ? ext + 1 : ext;
-    for (size_t i = 0; i < sizeof(g_ofv_ext_map) / sizeof(g_ofv_ext_map[0]); ++i) {
-        const char* mapped = g_ofv_ext_map[i].ext;
-        if (mapped && str_ieq(key, mapped[0] == '.' ? mapped + 1 : mapped))
-            return &g_ofv_ext_map[i];
-    }
-    return NULL;
+    return ofv_lut_find(ext);
 }
 
 OFV_Mode OFV_GetModeFromExt(const char* ext) {

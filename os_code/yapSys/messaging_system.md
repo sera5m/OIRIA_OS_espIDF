@@ -31,7 +31,7 @@ But yeah I was gonna use a comparability lut, then a second lut for "overrides" 
 ## Three layers
 
 1. Hardware awareness (`yapSys_enums.h`). Comm types, speeds, latency, and the compat matrix (protocol × OFV mode).
-2. Payload (`yap_payload.h`). Per OFV mode: size budgets, split chunk, preferred framing. Extensions still come from `g_ofv_ext_map`.
+2. Payload is a view of the filesystem type table. Extensions and tags live in `d_sdc.h`. Size, split, and frame live in `ofv_lut`. `yap_payload.h` only maps the frame enum.
 3. Services (`messanger_services.h`). Built-in list plus a dynamic register for internet messengers. Each service declares the transports it can use.
 
 ## Sort by payload

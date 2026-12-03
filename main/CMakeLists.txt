@@ -39,6 +39,7 @@ idf_component_register(
         "../os_code/middle_layer/input/input_handler.cpp"
         "../os_code/middle_layer/input/inputProscessorTask/ipt_x.cpp"
         "../hardware/drivers/sd_card/d_sdc.c"
+        "../hardware/drivers/sd_card/ofv_lut.c"
                 "../hardware/drivers/sd_card/fs/fs_block.c"
                 "../hardware/drivers/sd_card/fs/fs_usb.c"
                 "../hardware/drivers/sd_card/fs/fs_ext4.c"
