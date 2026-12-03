@@ -9,6 +9,7 @@
 #include <algorithm>   // for std::clamp, std::max, std::min
 #include "os_code/core/com/boot_role.hpp"
 #include "os_code/core/com/boot_mode_select.h"
+#include "os_code/core/com/device_table.h"
 #include "os_code/core/com/ble_link.h"
 #include "hardware/drivers/heartMonitor/hr_metrics.h"
 #include "hardware/drivers/heartMonitor/hr_live.h"
@@ -468,6 +469,15 @@ extern "C" void app_main(void) {
     if (nvs_err == ESP_ERR_NVS_NO_FREE_PAGES || nvs_err == ESP_ERR_NVS_NEW_VERSION_FOUND) {
         nvs_flash_erase();
         nvs_flash_init();
+    }
+
+    // Device table: probe known drivers, mark critical failures.
+    bool rescue = false;
+    device_table_boot(&rescue);
+    device_table_dump();
+    if (rescue) {
+        ESP_LOGW(TAG, "critical device missing — debug/rescue mode");
+        // Later: check other subsystems for rescue options.
     }
 
     // Always start as master (SOLO). Do not honor NVS / headless yet.
