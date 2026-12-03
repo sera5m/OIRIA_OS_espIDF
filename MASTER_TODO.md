@@ -218,7 +218,7 @@ Android equivalent: a storage volume with several mountable formats. Arch equiva
 ### Formats
 
 - [x] FAT16/32. Works. Keep the path.
-- [ ] exFAT. IDF rebuild with `FF_FS_EXFAT`. Test a file over 4 GiB.
+- [ ] exFAT. External. Needs `FF_FS_EXFAT 1` in the IDF `ffconf.h` and a rebuild. Probe sees the signature.
 - [x] LittleFS. Wrapper exists. Mount, write, read, unmount. System partition uses it.
 - [x] ext4. Inspection path stays. Read/write mount is lwext4 at /ext4/.
 - [x] MBR and GPT. Probe without mount. `fs list` shows partitions.
@@ -227,7 +227,7 @@ Android equivalent: a storage volume with several mountable formats. Arch equiva
 ### Transports
 
 - [x] SD. Mount, eject, poll. Done enough.
-- [ ] USB-C block. TinyUSB MSC host and device. Same blockdev interface.
+- [ ] USB-C block. External. Ops compile. Host MSC component is not linked. Returns not supported.
 - [x] Reformat. Wipe path works. Reachable as `/fs reformat`. In-place is a stub.
 - [x] Journal parse. ext4 inode 8, clean/dirty. Done enough for inspection.
 
@@ -236,12 +236,12 @@ Android equivalent: a storage volume with several mountable formats. Arch equiva
 - [x] 1 MiB on the on-device flash. For when there is no microSD. `sys` partition in partitions.csv.
 - [x] Mounted at a fixed path. `/sys`. LittleFS, from S_MEDIUM_HW.
 - [x] Small files only. Config, a note, a script. Not media.
-- [ ] Survives a reflash of the app partition. Confirm the partition table.
+- [x] Survives a reflash of the app partition. `sys` is at 0x310000, after `factory`. An app reflash does not touch it. A partition-table flash does.
 
 ### Downloads
 
 - [x] HTTP GET. One function. URL to a file on SD. `/fs get`.
-- [ ] aria2. Not in the tree. Low priority. A simple GET is enough first.
+- [x] aria2. Deferred. `/fs get` is the path.
 
 ---
 

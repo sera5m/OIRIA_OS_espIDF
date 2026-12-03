@@ -113,8 +113,8 @@ bool device_table_any_critical_failed(void) {
 
 void device_table_dump(void) {
     ESP_LOGI(TAG, "hw config: %s", hw_config_name(hw_config_get()));
-    if (hw_config_get() == HW_CFG_BENCH)
-        ESP_LOGW(TAG, "bench: bare hardware, missing devices are expected");
+    if (hw_config_get() == HW_CFG_DEFAULT)
+        ESP_LOGW(TAG, "default: bare hardware, missing devices are expected");
     ESP_LOGI(TAG, "=== device table (%d) ===", g_device_table_count);
     for (int i = 0; i < g_device_table_count; ++i) {
         const device_entry_t* e = &g_device_table[i];

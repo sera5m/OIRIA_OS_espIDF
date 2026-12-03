@@ -1,7 +1,7 @@
 #include "hw_config.h"
 #include <string.h>
 
-static hw_config_t s_cfg = HW_CFG_SHIPPING;
+static hw_config_t s_cfg = HW_CFG_PRODUCT;
 
 typedef struct {
     const char* device;
@@ -48,57 +48,30 @@ static const hw_override_t shipping_ov[] = {
     { "usb_ser", DEV_CRIT_OPTIONAL },
 };
 
-/* XL: shipping plus extra. */
-static const hw_override_t xl_ov[] = {
-    { "st7789",  DEV_CRIT_CRITICAL },
-    { "encoder", DEV_CRIT_CRITICAL },
-    { "sd",      DEV_CRIT_CRITICAL },
-    { "bma400",  DEV_CRIT_DEGRADED },
-    { "max30102",DEV_CRIT_DEGRADED },
-    { "ble",     DEV_CRIT_DEGRADED },
-    { "lora1262",DEV_CRIT_DEGRADED },
-};
-
-/* Handheld: co-processor and i2c keyboard expected. Not established.
-   The keyboard and mega are virtual until the driver exists. */
-static const hw_override_t handheld_ov[] = {
-    { "st7789",  DEV_CRIT_CRITICAL },
-    { "encoder", DEV_CRIT_DEGRADED },
-    { "button",  DEV_CRIT_DEGRADED },
-    { "sd",      DEV_CRIT_DEGRADED },
-    { "ble",     DEV_CRIT_DEGRADED },
-};
-
 static const struct {
     const hw_override_t* rows;
     int count;
 } tables[HW_CFG_COUNT] = {
     [HW_CFG_RESCUE]   = { rescue_ov,   sizeof(rescue_ov)/sizeof(rescue_ov[0]) },
-    [HW_CFG_BENCH]    = { bench_ov,    sizeof(bench_ov)/sizeof(bench_ov[0]) },
-    [HW_CFG_SHIPPING] = { shipping_ov, sizeof(shipping_ov)/sizeof(shipping_ov[0]) },
-    [HW_CFG_XL]       = { xl_ov,       sizeof(xl_ov)/sizeof(xl_ov[0]) },
-    [HW_CFG_HANDHELD] = { handheld_ov, sizeof(handheld_ov)/sizeof(handheld_ov[0]) },
+    [HW_CFG_DEFAULT]    = { bench_ov,    sizeof(bench_ov)/sizeof(bench_ov[0]) },
+    [HW_CFG_PRODUCT] = { shipping_ov, sizeof(shipping_ov)/sizeof(shipping_ov[0]) },
 };
 
 const char* hw_config_name(hw_config_t c) {
     switch (c) {
-        case HW_CFG_RESCUE:   return "rescue";
-        case HW_CFG_BENCH:    return "bench";
-        case HW_CFG_SHIPPING: return "shipping";
-        case HW_CFG_XL:       return "xl";
-        case HW_CFG_HANDHELD: return "handheld";
+        case HW_CFG_RESCUE:  return "rescue";
+        case HW_CFG_DEFAULT: return "default";
+        case HW_CFG_PRODUCT: return "product";
         default:              return "?";
     }
 }
 
 hw_config_t hw_config_from_name(const char* name) {
-    if (!name) return HW_CFG_SHIPPING;
-    if (!strcasecmp(name, "rescue"))   return HW_CFG_RESCUE;
-    if (!strcasecmp(name, "bench"))    return HW_CFG_BENCH;
-    if (!strcasecmp(name, "shipping")) return HW_CFG_SHIPPING;
-    if (!strcasecmp(name, "xl"))       return HW_CFG_XL;
-    if (!strcasecmp(name, "handheld")) return HW_CFG_HANDHELD;
-    return HW_CFG_SHIPPING;
+    if (!name) return HW_CFG_PRODUCT;
+    if (!strcasecmp(name, "rescue"))  return HW_CFG_RESCUE;
+    if (!strcasecmp(name, "default") || !strcasecmp(name, "bench")) return HW_CFG_DEFAULT;
+    if (!strcasecmp(name, "product") || !strcasecmp(name, "shipping")) return HW_CFG_PRODUCT;
+    return HW_CFG_PRODUCT;
 }
 
 int hw_config_crit(hw_config_t cfg, const char* device, device_criticality_t* out) {

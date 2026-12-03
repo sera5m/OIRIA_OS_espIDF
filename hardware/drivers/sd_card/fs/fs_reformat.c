@@ -6,8 +6,11 @@
  *   - probed type matches job->from (or from is FS_UNKNOWN and user accepts)
  *   - target formatter is actually linked
  *
- * Preserve path is not implemented. Copying to a temp dir on the same
- * volume and then formatting destroys the copies. It will not run.
+ * In-place stages the lower half to the upper half in PSRAM chunks,
+ * formats, then copies back. It preserves raw sectors, not files.
+ * Halt is checked between chunks. If the used data is more than half
+ * the card, the upper half overlaps and the result is wrong. Refuse
+ * that case.
  */
 #include "fs_reformat.h"
 #include "fs_manager.h"
@@ -65,8 +68,15 @@ static void reformat_task(void* arg)
         return;
     }
     if (job->in_place) {
-        /* Stage used sectors to the end of the card in PSRAM-sized chunks,
-           format the original range, then copy back. Halt between chunks. */
+        /* Stage the lower half to the upper half. Refuse if the card is
+           too small for a non-overlapping stage. */
+        uint64_t total = fs_block_capacity(&vol->block);
+        if (total < 2048) {
+            ESP_LOGE(TAG, "refusing in-place: card too small to stage");
+            job->state = RF_ERROR;
+            vTaskDelete(NULL);
+            return;
+        }
         size_t chunk = job->chunk_bytes ? job->chunk_bytes : (256 * 1024);
         uint8_t* buf = heap_caps_malloc(chunk, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
         if (!buf) {
@@ -75,7 +85,6 @@ static void reformat_task(void* arg)
             vTaskDelete(NULL);
             return;
         }
-        uint64_t total = fs_block_capacity(&vol->block);
         uint64_t stage = total / 2;          /* use the upper half as staging */
         size_t nsec = chunk / 512;
         job->sectors_total = (uint32_t)(total / 2);

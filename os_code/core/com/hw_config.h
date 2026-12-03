@@ -7,11 +7,9 @@
 #include "device_table.h"
 
 typedef enum {
-    HW_CFG_RESCUE = 0,   /* screen + input. everything else optional */
-    HW_CFG_BENCH,        /* bare. flag missing, do not rescue unless screen/input gone */
-    HW_CFG_SHIPPING,     /* full watch. sensors and radios expected */
-    HW_CFG_XL,           /* shipping plus extra storage / radios */
-    HW_CFG_HANDHELD,     /* co-processor, i2c keyboard. not established */
+    HW_CFG_RESCUE = 0,   /* serial-only. nothing critical. pretends screen */
+    HW_CFG_DEFAULT,      /* bare bench. flag missing, keep going */
+    HW_CFG_PRODUCT,      /* shipping watch. sensors and radios expected */
     HW_CFG_COUNT
 } hw_config_t;
 

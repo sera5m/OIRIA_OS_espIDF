@@ -247,7 +247,7 @@ bool boot_serial_handle_line(const char *line, boot_role_t *out_role)
         serial_write("  /bootseq status\r\n");
         serial_write("  /bootseq setconfvar mode <default|collaborative|helper|solo|tyrant|puppet>\r\n");
         serial_write("  /bootseq getconfvar mode\r\n");
-        serial_write("  /bootseq setconfvar hwcfg <rescue|bench|shipping|xl|handheld>\r\n");
+        serial_write("  /bootseq setconfvar hwcfg <rescue|default|product>\r\n");
         serial_write("  /bootseq getconfvar hwcfg\r\n");
         serial_write("  /bootseq shutdown\r\n");
         serial_write("  /bootseq flash\r\n");

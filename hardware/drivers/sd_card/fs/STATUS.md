@@ -7,8 +7,9 @@
 - **MBR and GPT.** Full entry walk.
 - **ext4.** Inspection path stays. Read/write mount is lwext4 via `fs_lwext4`.
   Mounts at `/ext4/` when a partition probes as ext4. Sector size must be 512.
-- **Reformat.** Explicit. Wipe path formats FAT. Reachable as `/fs reformat`.
-  In-place path is a stub and will not run.
+- **Reformat.** Wipe path formats FAT. Reachable as `/fs reformat`.
+  In-place stages the lower half to the upper half. Refuses if the card
+  is too small. Preserves raw sectors, not files.
 - **USB.** Host blockdev ops are compiled. They call the MSC reader when
   the component is present; otherwise they return not supported.
 - **LittleFS.** Mount and format when the component is in the build.
@@ -19,8 +20,8 @@
 
 ## Still external
 
-- **exFAT mount.** Probe sees the signature. Mount needs `FF_FS_EXFAT 1`
-  in the IDF fatfs `ffconf.h` and a rebuild. See `exfat_patch.md`.
+- **exFAT mount.** External. Probe sees the signature. Mount needs
+  `FF_FS_EXFAT 1` in the IDF `ffconf.h`. See `exfat_patch.md`.
 - **ext4 write.** Wired. `fs_lwext4_mount` registers the block device and
   mounts. Unmount before eject.
 - **USB host MSC component.** Not in `idf_component.yml` yet. Ops are ready.
