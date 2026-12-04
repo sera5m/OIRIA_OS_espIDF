@@ -132,3 +132,34 @@ void device_table_dump(void) {
             ESP_LOGW(TAG, "degraded: %s absent, continuing", e->name);
     }
 }
+
+void device_table_check(dev_request_t* req) {
+    if (!req) return;
+    req->state = DEV_REQ_LOOKUP;
+    req->found = device_table_find(req->name);
+    if (!req->found) {
+        /* Not in the runtime table. Is it even a known driver? */
+        int known = 0;
+        for (int i = 0; i < g_hw_auto_registry_count; ++i)
+            if (g_hw_auto_registry[i].name && strcmp(g_hw_auto_registry[i].name, req->name) == 0)
+                known = 1;
+        req->state = known ? DEV_REQ_MISSING : DEV_REQ_UNKNOWN;
+        return;
+    }
+    if (req->found->status == DEV_STATUS_PRESENT || req->found->status == DEV_STATUS_VIRTUAL) {
+        req->state = DEV_REQ_MATCH;
+        return;
+    }
+    /* Absent or error. Critical ask is a miss. Anything less is degraded. */
+    req->state = (req->need == DEV_CRIT_CRITICAL) ? DEV_REQ_MISSING : DEV_REQ_DEGRADED;
+}
+
+int device_table_check_all(dev_request_t* reqs, int n) {
+    int missing = 0;
+    for (int i = 0; i < n; ++i) {
+        device_table_check(&reqs[i]);
+        if (reqs[i].state == DEV_REQ_MISSING || reqs[i].state == DEV_REQ_UNKNOWN)
+            missing++;
+    }
+    return missing;
+}
