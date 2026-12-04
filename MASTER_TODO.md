@@ -25,7 +25,7 @@ Work that is in the tree. Not a claim it has been run on hardware.
 
 ## Order
 
-- [x] App package is `.orp`. A zip with `program.elf` and `assets.zip`. Custom work is the box. ELF stays ELF.
+- [x] App package is `.orp`. Length-prefixed box. Magic ORP1, then tag/length/bytes. No compression. ELF stays ELF.
 
 Shared pieces first. An app that needs a piece waits.
 
