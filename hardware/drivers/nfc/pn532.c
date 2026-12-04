@@ -194,7 +194,7 @@ esp_err_t nfc_dump_save(const nfc_dump_t* d, const char* path) {
     if (!d || !path) return ESP_ERR_INVALID_ARG;
     FILE* f = fopen(path, "w");
     if (!f) return ESP_FAIL;
-    fprintf(f, "NFC1 %u %u\n", (unsigned)d->kind, (unsigned)d->uid_len);
+    fprintf(f, "NFC1 %u %u\n", (unsigned)d->kind, (unsigned)d->uid_len); /* .nfc, not text */
     for (uint8_t i = 0; i < d->uid_len; ++i) fprintf(f, "%02x", d->uid[i]);
     fprintf(f, "\n%u\n", (unsigned)d->units);
     for (uint16_t u = 0; u < d->units; ++u) {

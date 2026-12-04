@@ -6,7 +6,8 @@ const OFV_ExtMap g_ofv_ext_map[] = {
 
 	//specials for apps
 	{".ptbl", OFV_RAW, fsattr_binary | fsattr_system},//table of pointers
-	{".nfcd", OFV_RAW, fsattr_binary | fsattr_sensitive}, //nfc card data
+	{".nfc",  OFV_NFC, fsattr_binary | fsattr_sensitive | fsattr_editable}, // tag dump
+	{".nfcd", OFV_NFC, fsattr_binary | fsattr_sensitive | fsattr_editable}, // old name
 	{".duck", OFV_RAW, fsattr_code | fsattr_exec}, //my own stupid rubberducky script externsion
 	{".ramst", OFV_RAW, fsattr_binary | fsattr_system}, //ram state saved ?
 	{".arr", OFV_RAW, fsattr_binary}, //raw array
@@ -192,6 +193,7 @@ static const ofv_behavior_t g_behaviors[OFV_COUNT] = {
     [OFV_CANVAS_ANIM_REPLAY] = { OFV_CANVAS_ANIM_REPLAY, "canvas",   64*1024,     512*1024,     8*1024,  OFV_FRAME_CBOR },
     [OFV_RAW]                = { OFV_RAW,                "raw",      256*1024,    8*1024*1024,  16*1024, OFV_FRAME_BINARY },
     [OFV_RSHELL_SPECIAL]     = { OFV_RSHELL_SPECIAL,     "rshell",   16*1024,     256*1024,     4*1024,  OFV_FRAME_BINARY },
+    [OFV_NFC]                = { OFV_NFC,                "nfc",      4*1024,      64*1024,      1024,    OFV_FRAME_BINARY },
     [OFV_UNKNOWN]            = { OFV_UNKNOWN,            "unknown",  64*1024,     1*1024*1024,  4*1024,  OFV_FRAME_BINARY },
     [OFV_CUSTOM]             = { OFV_CUSTOM,             "custom",   64*1024,     1*1024*1024,  4*1024,  OFV_FRAME_BINARY },
 };
