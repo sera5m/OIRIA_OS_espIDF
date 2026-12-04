@@ -25,6 +25,8 @@ Work that is in the tree. Not a claim it has been run on hardware.
 
 ## Order
 
+- [x] App package is `.orp`. A zip with `program.elf` and `assets.zip`. Custom work is the box. ELF stays ELF.
+
 Shared pieces first. An app that needs a piece waits.
 
 1. Storage door. One API. Every format behind it. Unmount on eject.

@@ -30,6 +30,7 @@
         OFV_RAW, //raw file types  that are application specific
         OFV_RSHELL_SPECIAL,
         OFV_NFC, // .nfc dump. not text. card bytes.
+        OFV_ORP, // .orp package. zip of program.elf + assets.zip.
         OFV_UNKNOWN, //TODO: MAKE DEFAULT FOR FILES WE DON'T KNOW! (and knowing me i'll want it to do parametric analysis)
         OFV_CUSTOM, //users or me define this. special rules for this type. like how linux will have default openers for it
         OFV_COUNT

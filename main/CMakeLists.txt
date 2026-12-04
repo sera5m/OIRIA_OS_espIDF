@@ -15,6 +15,7 @@ idf_component_register(
         "../hardware/drivers/accel/bma400_driver.c"
         "../hardware/drivers/accel/motion_svc.c"
         "../hardware/drivers/power/charge_policy.c"
+        "../os_code/core/rShell/ext_programs/orp.c"
         "../hardware/drivers/rtc/ds3231.c"
         "../hardware/drivers/mag/ist8310.c"
         "../hardware/drivers/nfc/pn532.c"
