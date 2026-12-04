@@ -33,3 +33,15 @@ esp_err_t motion_start(void);
 void      motion_get(motion_snap_t* out);
 uint32_t  motion_steps(void);
 const char* motion_up_str(motion_up_t u);
+
+/* Lock holds the rate and range. A set while locked returns INVALID_STATE
+   unless you hold the lock. Unlock releases it. */
+esp_err_t motion_lock(void);
+esp_err_t motion_unlock(void);
+int       motion_locked(void);
+
+/* hz: 12, 25, 50, 100, 200. range_g: 2, 4, 8, 16. */
+esp_err_t motion_set_rate(int hz);
+esp_err_t motion_set_range(int range_g);
+int       motion_rate(void);
+int       motion_range(void);
