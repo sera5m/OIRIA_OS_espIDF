@@ -141,6 +141,7 @@ idf_component_register(
         "../os_code/applications/siggen/MS_siggenapp.cpp"
         "../os_code/applications/scope/MS_scopeapp.cpp"
         "../os_code/applications/health/MS_healthapp.cpp"
+        "../os_code/applications/settings/MS_settings.cpp"
         "../code_stuff/signal_gen/siggen_wavetable.cpp"
         "../code_stuff/signal_gen/siggen_ledc.cpp"
         "../code_stuff/signal_gen/siggen_i2s_pdm.cpp"

@@ -1,5 +1,7 @@
 #include "dplbs.h"
 #include "motion_svc.h"
+#include "ds3231.h"
+#include <stdio.h>
 #include "hardware/drivers/sd_card/fs/fs_sys.h"
 #include "device_table.h"
 #include "boot_mode_select.h"
@@ -20,6 +22,7 @@ extern void      notification_system_init(void);
 extern void      hr_metrics_init(void);
 extern void      hr_live_init(void);
 extern void      hr_profile_init(void);
+extern void register_settings(void);
 extern void      ble_link_start(void);
 extern void      bootloader_final_app(void);
 extern wake_check_t boot_check_why_awake(void);
@@ -108,8 +111,14 @@ static void run_state(dplbs_state_t s, dplbs_ctx_t* ctx) {
             break;
 
         case DPLBS_S_TIME:
-            /* Baseline. RTC later. For now log uptime. */
-            ESP_LOGI(TAG, "time baseline (uptime)");
+            if (ds3231_probe(NULL) == ESP_OK) {
+                ds3231_time_t tm;
+                if (ds3231_read_time(&tm) == ESP_OK)
+                    ESP_LOGI(TAG, "rtc %04u-%02u-%02u %02u:%02u:%02u",
+                             tm.year, tm.month, tm.day, tm.hour, tm.min, tm.sec);
+            } else {
+                ESP_LOGI(TAG, "no rtc, uptime baseline");
+            }
             break;
 
         case DPLBS_S_ULP:
@@ -207,13 +216,21 @@ static void run_state(dplbs_state_t s, dplbs_ctx_t* ctx) {
             motion_start();
             hr_live_init();
             hr_profile_init();
+            register_settings();
             ble_link_start();
             break;
 
-        case DPLBS_S_OPTIONAL:
-            /* Virtual devices, extra probes. Placeholder. */
+        case DPLBS_S_OPTIONAL: {
+            FILE* f = fopen("/sys/lastboot.txt", "w");
+            if (!f) f = fopen("/sdcard/lastboot.txt", "w");
+            if (f) {
+                fprintf(f, "wake=%d reasons=0x%lx force=%d\n",
+                        ctx->wake_primary, (unsigned long)ctx->wake_reasons, ctx->force_wake);
+                fclose(f);
+            }
             ESP_LOGI(TAG, "optional checks");
             break;
+        }
 
         case DPLBS_S_ROLE_RESOLVE:
             if (!ctx->rescue) {

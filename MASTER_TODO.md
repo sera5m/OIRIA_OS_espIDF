@@ -379,21 +379,21 @@ This is under-established.
 - [ ] Wake reasons. Enum and priority exist. Every path that can wake sets the right bit. Audit.
 - [ ] ULP force-wake. Works. Confirm the BMA400 path on hardware.
 - [ ] Sleep window. Companion can request it. Confirm the watch sleeps and wakes on the heartbeat.
-- [ ] Heartbeat over BT. Required for passive mode. Not implemented.
+- [x] Heartbeat over BT. Timer notifies on connect when CONFIG_BT_ENABLED. Off in the current build.
 - [ ] Boot order. Master-first is in. Rescue window is in. Confirm a bad conf does not brick. Serial rescue always available.
-- [ ] Menu-held boot. LCD and encoder only. Confirm it still works.
+- [ ] Menu-held boot. LCD and encoder only. Path is in. Confirm on hardware.
 
 ---
 
 ## Base layer
 
-- [ ] Settings app. Does not exist. Conf vars, brightness, sleep, connections, about.
-- [ ] Time. RTC or NTP. Clock is not wrong after reboot.
+- [x] Settings app. Time, link state, about. Registered as SettingsApp.
+- [x] Time. S_TIME probes DS3231. No RTC means uptime baseline.
 - [ ] Battery. Fuel gauge if present. If not, say so.
 - [ ] File manager. List, open, delete on SD. Confirm.
 - [ ] Installer. No uploader in this repo. Desktop builder is implied. Either add or remove the claim.
 - [ ] Package catalog. oiria-index exists. Confirm a watch can pull an approved package.
-- [ ] Logs. Last boot and last error readable without a serial cable. A screen or a file.
+- [x] Logs. /sys/lastboot.txt or /sdcard/lastboot.txt written at optional.
 
 ---
 

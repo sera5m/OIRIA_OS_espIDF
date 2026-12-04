@@ -39,8 +39,6 @@ void app_launcher_menu::build_static_menus()
         {"Settings",     "SettingsApp",    false},
         {"File Viewer",  "FileViewerApp",  false},
         {"Browser",      "BrowserApp",     false},
-        {"Remote",       "RemoteApp",      false},
-        {"Wireless",     "WirelessApp",    false},
         {"Health",       "HealthApp",      false},
         {"Games",        "",               true},
         {"Utilities",    "",               true},
