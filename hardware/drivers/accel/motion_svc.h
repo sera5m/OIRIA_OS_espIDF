@@ -1,0 +1,35 @@
+#pragma once
+/*
+ * Background motion service on the BMA400.
+ * Why: steps, which way is up, tilt, and how hard you are moving
+ * are one sample stream. Apps should not each poll the chip.
+ * How: a task reads at 25 Hz. Magnitude minus gravity is the step signal.
+ * A peak above a threshold with a quiet gap is a step.
+ * Connection: input system can read motion_get. Health can read steps.
+ */
+#include "esp_err.h"
+#include <stdint.h>
+
+typedef enum {
+    MOTION_UP_X = 0,
+    MOTION_UP_Y,
+    MOTION_UP_Z,
+    MOTION_UP_NEG_X,
+    MOTION_UP_NEG_Y,
+    MOTION_UP_NEG_Z
+} motion_up_t;
+
+typedef struct {
+    float x_g, y_g, z_g;     /* raw, includes gravity */
+    float lin_g;             /* magnitude with gravity removed */
+    float pitch_deg;         /* tilt forward/back */
+    float roll_deg;          /* tilt left/right */
+    motion_up_t up;          /* which way is up */
+    uint32_t steps;
+    int moving;              /* lin_g above a small threshold */
+} motion_snap_t;
+
+esp_err_t motion_start(void);
+void      motion_get(motion_snap_t* out);
+uint32_t  motion_steps(void);
+const char* motion_up_str(motion_up_t u);

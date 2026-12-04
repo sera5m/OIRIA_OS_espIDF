@@ -1,4 +1,5 @@
 #include "dplbs.h"
+#include "motion_svc.h"
 #include "hardware/drivers/sd_card/fs/fs_sys.h"
 #include "device_table.h"
 #include "boot_mode_select.h"
@@ -203,6 +204,7 @@ static void run_state(dplbs_state_t s, dplbs_ctx_t* ctx) {
 
         case DPLBS_S_HEAVY_HW:
             hr_metrics_init();
+            motion_start();
             hr_live_init();
             hr_profile_init();
             ble_link_start();
