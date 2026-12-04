@@ -1,3 +1,15 @@
+
+## Short-term focus
+
+Ordered. Do these before new subsystems.
+
+1. Storage. One app API. Queued, one disk op at a time. Apps wait their turn. Different-sector parallel I/O is not available on this SD driver.
+2. App loader. ELF path is a hardcoded test. Needs a real load-from-storage path.
+3. Screen. More of what can be drawn. Fonts, widgets, backgrounds.
+4. Window environment. Parser cost. Windows that behave like a desktop. Modes: normal, tiling, isolation.
+5. PC and phone link. USB serial works. BLE pair and held link do not.
+6. Compat. exFAT flag, safe unmount, git fetch later. aria2 stays deferred.
+
 # OIRIA OS — master finish list
 
 Sectioned against the README services. Each item is an Android/Arch equivalent that is missing or incomplete. Sub-items are the concrete steps. "Done enough for a demo" is noted where it is true.

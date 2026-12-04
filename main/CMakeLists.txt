@@ -44,6 +44,7 @@ idf_component_register(
                 "../hardware/drivers/sd_card/fs/fs_usb.c"
                 "../hardware/drivers/sd_card/fs/fs_ext4.c"
         "../hardware/drivers/sd_card/fs/fs_ntfs.c"
+        "../hardware/drivers/sd_card/fs/fs_api.c"
         "../hardware/drivers/sd_card/fs/fs_lwext4.c"
         "../third_party/lwext4/src/ext4.c"
         "../third_party/lwext4/src/ext4_balloc.c"
