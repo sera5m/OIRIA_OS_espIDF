@@ -1,0 +1,116 @@
+# Foundation spec
+
+One device. Apps sit on three foundations: drivers and kernel that are not finished, a kernel rework, and a loader with a builder. Nothing here is a separate product. A watch face and a signal tool are apps. They use the same boot, the same drivers, the same loader.
+
+---
+
+## 1. Subsystems the app system needs, that are not done
+
+An app can assume these exist. Today several do not.
+
+### Drivers
+
+| Device | In table | Probe | Driver | Missing for apps |
+|---|---|---|---|---|
+| ST7789 | yes | yes | yes | Color swap is per-driver. Dirty-row redraw is not the default path. |
+| Encoder | yes | no | yes | No probe. Absent encoder is not reported. |
+| Button | yes | no | partial | No probe. Menu-hold path exists. No general press event. |
+| CST816 | yes | yes | partial | One point. No pointer model, no double-tap, no hit-test into a window. |
+| BMA400 | yes | yes | yes | Shake-wake works. No app-facing read of x/y/z. |
+| MAX30102 | yes | yes | yes | Health app reads it. Not a shared sensor read. |
+| SD | yes | yes | yes | FAT works. ext4 and NTFS are not behind the app API. |
+| USB serial | yes | no | yes | Console works. No probe. Phone link is a separate app. |
+| BLE | yes | no | no | `CONFIG_BT_ENABLED` unset. Entry is a placeholder. |
+| LoRa1262 | yes | no | no | Entry only. No driver, no probe. |
+| IST8310 mag | no | no | no | On the BOM. Not in the table. |
+| DS3231 RTC | no | no | no | On the BOM. Time comes from elsewhere. |
+| PN532 NFC | no | no | no | On the BOM. Not in the table. |
+
+Complete when: every BOM part is a row. A row has a probe or an explicit "no probe, assume present". A present device has a read or write function an app can call. An absent device is degraded, not fatal, unless the active config says critical.
+
+### Kernel pieces apps need
+
+| Piece | State | Missing |
+|---|---|---|
+| Boot state machine | exists | Rescue, default, product configs exist. Role resolve is after table check. |
+| Device table | exists | Mutable runtime table. Immutable registry is generated. |
+| Wake reason | exists | Enum and priority. Apps cannot subscribe to a wake. |
+| App manager | exists | Starts registered apps. Does not load from storage. |
+| Capability checks | partial | GPIO, wireless, wake, SD are gated. Not every call site. |
+| Resource table | missing | Master does not list which app owns which pool, pipe, GPIO. |
+| Performance mode | missing | No way to pin one app plus screen plus input and pause the rest. |
+| Unload | partial | `unload_app` drops the shared_ptr. Bad ELF still risks a reboot. |
+
+Complete when: an app starts, holds only what it was given, can be stopped, and the master can say what it held. A missing driver does not stop boot unless the config marks it critical.
+
+---
+
+## 2. Kernel rework
+
+The kernel is the boot machine, the device table, wake, and who gets the CPU. rshell owns apps. Do not merge them.
+
+### Keep
+
+- dplbs states, in order: debug terminal, time, ULP, boot reason, emergency exit, light hardware, screen, table check, role resolve, medium, heavy, optional.
+- Configs: rescue, default, product. Rescue is serial-only. Degraded never rescues.
+- Device table: generated registry plus runtime status.
+- Wake reason enum and priority. ULP force tag.
+
+### Change
+
+- **Subscribe.** An app registers for a wake reason. On that wake, the kernel resumes it. Today the reason is logged and dropped.
+- **Resource table.** On start, the app declares pools, pipes, GPIO, wireless. The master records it. On stop, the master releases it. A second app asking for the same GPIO is refused.
+- **Performance mode.** Explicit enter and leave. Enter pauses every app except the named one, the screen task, and the input task. Leave restores the previous set. This is a mode, not a new scheduler.
+- **Probe completion.** Encoder, button, USB serial get probes. BLE and LoRa stay absent until a driver exists, and the table says so.
+- **BOM rows.** IST8310, DS3231, PN532 get `hrs_*.h` rows with a null probe and a note. They are visible. They are not pretended to work.
+
+### Do not
+
+- Do not add a second scheduler.
+- Do not give apps a way to start a task the master does not know about.
+- Do not make a missing optional device a rescue.
+
+### Done when
+
+Boot on a bare board reaches the menu or the serial prompt. A missing sensor is a log line. An app can be pinned and released. The master can print what every running app holds.
+
+---
+
+## 3. App loader and builder
+
+### Loader (on device)
+
+Today: menu entry "Load test_app" with a hardcoded name. `rshell_elif_link` can load an ELF from a path. No picker. No install directory. A bad ELF can take the device down.
+
+Spec:
+
+- Install directory: `/sdcard/apps/<name>/app.elf` plus `app.json` (name, version, capabilities).
+- Picker: file viewer, or a loader entry, lists `app.json` files and loads the matching ELF.
+- Load calls the existing ELF path. No second loader.
+- Failure: bad magic, missing import, or crash on start unloads and returns to the menu. A message. No reboot.
+- Unload drops pools, pipes, GPIO, and the shared_ptr before `esp_elf_unload`.
+- Capabilities in `app.json` are checked against the resource table before start. Denied means not started.
+- Menu lists only apps that are registered or present in the install directory. Settings, Remote, Wireless, Calc, Stopwatch, Timer stay out until a real app is there.
+
+### Builder (off device)
+
+Not in this repo. A desktop tool takes app source and emits `app.elf` and `app.json`. This repo consumes the artifact. The README claim of an in-tree builder is removed or pointed at the other repo.
+
+Spec for the artifact:
+
+- `app.elf`: Xtensa ELF, linked against the exported host symbols. The list of symbols is generated from the firmware build and checked in.
+- `app.json`: name, version, capabilities (`sd`, `gpio`, `wireless`, `wake`), entry symbol.
+- The builder refuses to emit an ELF that imports a symbol not in the list.
+
+### Done when
+
+You copy `app.elf` and `app.json` to `/sdcard/apps/<name>/`, pick it on the device, and it draws a window. A bad file returns to the menu. Removing the directory removes the app.
+
+---
+
+## Order of work
+
+1. Finish probes and BOM rows. Apps cannot target a device the table hides.
+2. Resource table and wake subscribe. Kernel rework, no new scheduler.
+3. Loader picker and failure path. Builder repo emits the artifact.
+4. Apps. After the three above.

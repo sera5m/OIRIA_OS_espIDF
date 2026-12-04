@@ -6,6 +6,9 @@ One device. One boot, one storage, one input path, one window environment, one l
 
 Each section below is what it takes to finish that subsystem. Items already done are marked. Vague lines are replaced with the actual work.
 
+
+Spec for the three foundations (drivers and kernel gaps, kernel rework, loader and builder): [SPEC_FOUNDATION.md](SPEC_FOUNDATION.md).
+
 ## Order
 
 Shared pieces first. An app that needs a piece waits.
