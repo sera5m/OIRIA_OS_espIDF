@@ -1,76 +1,30 @@
 
 
-## What this is
-
-Three faces. One firmware. Do not build a face until the one under it can be used.
-
-| Face | Means | Done when |
-|---|---|---|
-| Watch | Time, health, notifications, a menu that only lists real apps | You wear it for a day and the missing apps are not in the menu |
-| Tool | Flipper-shaped: signal gen, scope, USB HID, serial, file tools | You can open a tool, use it, save a capture, without a rebuild |
-| Desk | Windows, a loader, a link to a PC or phone | You load an app from storage and it draws a window |
-
-Short-term work serves Desk and Watch. Tool already has siggen and scope.
-
----
-
-## Short-term, expanded
-
-### 1. Storage
-
-- [x] One door. `fs_api` open/read/write/close. Queue + mutex. One op at a time.
-- [ ] ext4 behind the same door. `/ext4/...` opens through `fs_api`, not a second API.
-- [ ] NTFS read behind the same door. `ntfs:` list exists. Read by path does not.
-- [ ] Unmount on eject and shutdown. `fs_lwext4_unmount` is never called.
-- [ ] exFAT. One IDF `ffconf.h` flag and a rebuild. Probe already sees it.
-- [ ] Apps use `fs_api`, not raw `fopen`, for anything that may not be FAT.
-
-### 2. App loader
-
-- [ ] Replace "Load test_app" with a path from storage.
-- [ ] File viewer or a loader app picks an ELF and calls the existing load path.
-- [ ] Fail clean. Bad ELF unloads and returns to the menu. No reboot.
-- [ ] Desktop builder is a separate repo. This repo only consumes the artifact.
-- [ ] Menu stops listing Settings, Remote, Wireless, Calc, Stopwatch, Timer until they exist.
-
-### 3. Screen
-
-- [ ] Fonts beyond the one fallback. At least one small and one readable.
-- [ ] Widgets that exist: bar, label, button. Used by one app, not only the canvas demo.
-- [ ] Background that redraws dirty rows only. No full-frame fill per tick.
-- [ ] Color swap lives in the driver. One flag. Callers pass normal RGB565.
-
-### 4. Window environment
-
-- [ ] Hit test. Visible-bounds cache. Top window wins. Background returns none.
-- [ ] Parser. Measure cost on a real markup page. Cut the worst path.
-- [ ] Modes. Normal (stack, focus raises). Tiling (split). Isolation (one window, rest hidden).
-- [ ] A window can move and resize from input. Not only from code.
-- [ ] Taskbar is a window. Icons or it is removed.
-
-### 5. PC and phone
-
-- [ ] USB serial. Works. Keep it.
-- [ ] Android app. USB open works. Add the commands the watch already answers.
-- [ ] BLE. Pair, hold, sleep with a heartbeat. `CONFIG_BT_ENABLED` is unset.
-- [ ] Phone can set boot role and read a sensor. One command each.
-
-### 6. Compat
-
-- [ ] exFAT flag. Same as storage.
-- [ ] Safe unmount. Same as storage.
-- [ ] Git fetch. After the loader can use a pulled file. Not before.
-- [ ] aria2 stays deferred.
-
----
-
 # OIRIA OS — master finish list
 
-Sectioned against the README services. Each item is an Android/Arch equivalent that is missing or incomplete. Sub-items are the concrete steps. "Done enough for a demo" is noted where it is true.
+One device. One boot, one storage, one input path, one window environment, one link to a PC or phone. A watch face, a signal tool, and a desktop-like window are apps on that device. They are not separate products. Completing a subsystem means every app can use it.
+
+Each section below is what it takes to finish that subsystem. Items already done are marked. Vague lines are replaced with the actual work.
+
+## Order
+
+Shared pieces first. An app that needs a piece waits.
+
+1. Storage door. One API. Every format behind it. Unmount on eject.
+2. App loader. Load from storage. Bad ELF returns to the menu. Menu lists only real apps.
+3. Window environment. Hit test, draw, modes. Apps draw into it. They do not own the screen.
+4. Input. One path. Touch, encoder, on-screen keys, phone packets. Translated before the app sees them.
+5. Link. USB serial, then BLE. Phone and PC use the same command set.
+6. Apps. Only after the door, the loader, and the window exist.
 
 ---
 
 ## Window manager and graphics
+
+Complete when: an app creates a window, draws into it, receives input only for its visible area, and a second app can do the same without either knowing about the panel.
+
+Shared: one compositor, one framebuffer, one hit-test cache. Apps do not draw to the panel. They draw to a window. The compositor composites.
+
 
 Android equivalent: WindowManager + SurfaceFlinger. Arch equivalent: a compositor (sway/hyprland) plus a toolkit.
 
@@ -164,6 +118,11 @@ Android equivalent: WindowManager + SurfaceFlinger. Arch equivalent: a composito
 
 ## Desktop environment
 
+Complete when: the menu lists only apps that exist, a system panel shows battery/link/time, notifications land in one place, and switching apps does not leak windows.
+
+This is not a separate environment. It is windows plus a launcher plus a panel, all on the same compositor.
+
+
 Android equivalent: launcher + status bar + notification shade. Arch equivalent: a panel + a menu.
 
 ### Menu
@@ -202,6 +161,11 @@ Android equivalent: launcher + status bar + notification shade. Arch equivalent:
 
 ## Input system
 
+Complete when: touch, encoder, button, on-screen keys, and a phone packet all arrive as the same event type. An app reads events. It does not read GPIO.
+
+Shared: one queue, one translator, one focus. Hot-focus is a second consumer, not a second system.
+
+
 Android equivalent: InputManager + InputReader. Arch equivalent: libinput + evdev.
 
 ### Event path
@@ -226,6 +190,11 @@ Android equivalent: InputManager + InputReader. Arch equivalent: libinput + evde
 ---
 
 ## rshell and runtime
+
+Complete when: an app is loaded from storage, owns its pools and pipes, can be unloaded without a reboot, and the master can say what it holds.
+
+Shared: one scheduler, one capability table, one ELF loader. Apps do not start tasks that the master does not know about.
+
 
 Android equivalent: ActivityManager + PackageManager. Arch equivalent: systemd + a package manager, minus the mmu.
 
@@ -260,6 +229,11 @@ Android equivalent: ActivityManager + PackageManager. Arch equivalent: systemd +
 
 ## Kernel
 
+Complete when: boot reaches a usable state on rescue, default, and product configs; a missing degraded device does not rescue; performance mode can pin one app plus screen plus input and release it.
+
+Shared with rshell. Kernel owns CPU and wake. rshell owns apps. Do not duplicate the app table here.
+
+
 The scheduler and the resource focus. rshell owns apps. The kernel owns who gets the CPU.
 
 ### Performance mode
@@ -279,7 +253,21 @@ The scheduler and the resource focus. rshell owns apps. The kernel owns who gets
 
 ## Filesystem
 
+Complete when: an app calls one API and gets a file, whether the card is FAT, the sys partition, ext4, or NTFS read. Eject unmounts. A second app waits its turn.
+
+Shared: one queue, one block layer, many formats behind it. Apps do not call `fopen` on a path that may not be FAT.
+
+
 Android equivalent: a storage volume with several mountable formats. Arch equivalent: a VFS with FAT, ext, and friends.
+
+### Door
+
+- [x] `fs_api` open/read/write/close. Queue and mutex. One op at a time.
+- [ ] ext4 paths go through `fs_api`. Not a second call style.
+- [ ] NTFS read by path goes through `fs_api`. List already exists.
+- [ ] Apps that are not sure of the format use `fs_api`. Raw `fopen` only for known FAT.
+- [ ] Unmount on eject and on shutdown. ext4 journal included.
+- [ ] Second caller blocks. No parallel SD transactions.
 
 ### Formats
 
@@ -312,6 +300,11 @@ Android equivalent: a storage volume with several mountable formats. Arch equiva
 ---
 
 ## Sensors
+
+Complete when: each sensor has a driver, a presence bit in the device table, a read function, and one app that shows the value. Absent is degraded, not fatal.
+
+Shared: one I2C bus, one device table. Health, motion, and a phone read all use the same read function.
+
 
 - [ ] MAX30102. BPM and SpO2 work. Motion gate is a threshold. Die temp is not skin temp. Say so in the app.
 - [ ] BMA400. Shake-to-wake works. Confirm on the shipping hardware with one recorded session.
