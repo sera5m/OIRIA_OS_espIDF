@@ -9,6 +9,20 @@ Each section below is what it takes to finish that subsystem. Items already done
 
 Spec for the three foundations (drivers and kernel gaps, kernel rework, loader and builder): [SPEC_FOUNDATION.md](SPEC_FOUNDATION.md).
 
+## Landed
+
+Work that is in the tree. Not a claim it has been run on hardware.
+
+- Storage door. `fs_api` queue and mutex. POSIX paths. ext4 and NTFS read are not behind it yet.
+- Drivers registered. DS3231, IST8310, PN532, LoRa1262 have real protocols and an `hrs_` row. Encoder, button, USB serial have probes.
+- Motion. Background steps, tilt, which-way-up. Rate and range with an owner lock.
+- NFC. Classic and Ultralight read/write. `.nfc` is `OFV_NFC`. DESFire is not handled.
+- LoRa. Messenger base on SPI2. TCXO, PA config, image cal, IRQ map. Compared to RadioLib. Not run.
+- Touch. CST816 gesture byte drives the virtual mouse. Single, double, long, swipe.
+- Sensor tests. A file next to each untested driver. `/sensortest` runs them. Absent is a skip.
+
+---
+
 ## Order
 
 Shared pieces first. An app that needs a piece waits.
@@ -41,10 +55,10 @@ Android equivalent: WindowManager + SurfaceFlinger. Arch equivalent: a composito
 
 ### Touch
 
-- [ ] CST816D driver. I2C read of the single touch point. Event-driven or polled. Confirm the chip reports one point only.
-- [ ] Pointer model. Touch down repositions the pointer to the point. Touch up is a click if the point has not moved more than a deadzone.
-- [ ] Double-tap. Two clicks within 0.5 s on the same element id are a select. After 0.5 s the first click is forgotten.
-- [ ] Pointer hide. After 8 s with no touch, the pointer is not drawn. Next touch shows it again.
+- [x] CST816D driver. I2C read of the point and the gesture byte. One point. Gesture drives the mouse.
+- [x] Pointer model. Touch down repositions the pointer. Chip single-click does the same.
+- [x] Double-tap. 500 ms on the same element selects. Chip double-click does the same.
+- [x] Pointer hide. 8 s of no activity.
 - [ ] Debug crosshair. Optional draw of the current point, gated on a conf var.
 - [ ] Register the touch as an input device at boot if the chip is present. Absent chip is not an error.
 
@@ -303,6 +317,12 @@ Android equivalent: a storage volume with several mountable formats. Arch equiva
 ---
 
 ## Sensors
+
+- [x] Motion service. Steps, tilt, which-way-up, linear g. Rate 12/25/50/100/200. Range 2/4/8/16. Owner lock.
+- [x] DS3231, IST8310, PN532, LoRa1262. Protocol and `hrs_` row. Tests adjacent. Not run on hardware.
+- [x] Sensor test runner. `/sensortest`.
+
+
 
 Complete when: each sensor has a driver, a presence bit in the device table, a read function, and one app that shows the value. Absent is degraded, not fatal.
 
