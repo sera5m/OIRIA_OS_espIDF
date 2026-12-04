@@ -9,6 +9,7 @@
 #include "boot_mode_select.h"
 #include "driver/uart.h"
 #include "esp_log.h"
+extern int sensor_tests_run(void);
 #include <string.h>
 #include <stdio.h>
 
@@ -35,7 +36,11 @@ bool remote_handle_line(const char *line)
 {
     if (!line || line[0] != '/') return false;
 
-    if (strncasecmp(line, "/bootseq", 8) == 0) {
+    if (strncasecmp(line, "/sensortest", 11) == 0) {
+        char b[32];
+        snprintf(b, sizeof(b), "sensor tests: %d failed\r\n", sensor_tests_run());
+        reply(b);
+    } else if (strncasecmp(line, "/bootseq", 8) == 0) {
         boot_role_t r = BOOT_ROLE_SOLO;
         boot_serial_handle_line(line, &r);
         return true;
