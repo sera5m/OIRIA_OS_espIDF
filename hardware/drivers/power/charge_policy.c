@@ -50,11 +50,16 @@ static void beep_once(void) {
 static void apply(void) {
     int allow = s_recovery || s_enabled;
     if (!allow) { s_state = CHG_OFF; ce(0); led(0, 0, 0); return; }
-    if (s_soc < 0) { s_state = CHG_CHARGING; ce(1); led(40, 30, 0); return; }
-    if (s_soc < 10) { s_state = CHG_BAD; ce(1); led(40, 0, 0); return; }
-    if (s_soc >= 99) { s_state = CHG_FULL; ce(0); led(0, 40, 0); beep_once(); return; }
-    if (s_soc >= 95) { s_state = CHG_HOLD; ce(0); led(0, 40, 0); return; }
+    /* LED is on only while charging, or when something is wrong.
+       Low battery is not red. Red is a fault. */
+    if (s_soc >= 99) { s_state = CHG_FULL; ce(0); led(0, 0, 0); beep_once(); return; }
+    if (s_soc >= 95) { s_state = CHG_HOLD; ce(0); led(0, 0, 0); return; }
     s_state = CHG_CHARGING; ce(1); led(40, 30, 0); s_beeped = 0;
+}
+
+void charge_set_fault(int on) {
+    if (on) { s_state = CHG_BAD; led(40, 0, 0); }
+    else apply();
 }
 
 esp_err_t charge_start(void) {

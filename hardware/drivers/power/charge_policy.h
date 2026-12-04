@@ -21,6 +21,7 @@ esp_err_t charge_start(void);
 void      charge_set_enabled(int on);
 void      charge_set_recovery(int on);
 void      charge_set_soc(int percent);
+void      charge_set_fault(int on);
 charge_state_t charge_state(void);
 int       charge_soc(void);
 const char* charge_state_str(charge_state_t s);

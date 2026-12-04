@@ -47,5 +47,6 @@ Until that adapter exists, ext4 stays read-only analysis. That is intentional. W
 - [ ] **Fuel gauge.** Bare MAX17048. I2C 0x36. Single cell. No sense resistor. Not on the current board.
 - [ ] **Charge CE.** TP4056 CE pin to a GPIO. Active low. Policy stops charge at 95%.
 - [ ] **Buzzer.** One GPIO. Beep on full.
-- [ ] **LED.** GPIO 48 is the onboard. Green full, yellow charging, red bad.
+- [ ] **LED.** GPIO 48. Yellow while charging. Off when full or idle. Red only on a fault, not on low battery.
+- [ ] **LED breakout.** Through-hole pins on the onboard LED data line so a strip or more LEDs can plug in. Same GPIO 48 chain.
 
