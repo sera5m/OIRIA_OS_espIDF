@@ -1,14 +1,68 @@
 
-## Short-term focus
 
-Ordered. Do these before new subsystems.
+## What this is
 
-1. Storage. One app API. Queued, one disk op at a time. Apps wait their turn. Different-sector parallel I/O is not available on this SD driver.
-2. App loader. ELF path is a hardcoded test. Needs a real load-from-storage path.
-3. Screen. More of what can be drawn. Fonts, widgets, backgrounds.
-4. Window environment. Parser cost. Windows that behave like a desktop. Modes: normal, tiling, isolation.
-5. PC and phone link. USB serial works. BLE pair and held link do not.
-6. Compat. exFAT flag, safe unmount, git fetch later. aria2 stays deferred.
+Three faces. One firmware. Do not build a face until the one under it can be used.
+
+| Face | Means | Done when |
+|---|---|---|
+| Watch | Time, health, notifications, a menu that only lists real apps | You wear it for a day and the missing apps are not in the menu |
+| Tool | Flipper-shaped: signal gen, scope, USB HID, serial, file tools | You can open a tool, use it, save a capture, without a rebuild |
+| Desk | Windows, a loader, a link to a PC or phone | You load an app from storage and it draws a window |
+
+Short-term work serves Desk and Watch. Tool already has siggen and scope.
+
+---
+
+## Short-term, expanded
+
+### 1. Storage
+
+- [x] One door. `fs_api` open/read/write/close. Queue + mutex. One op at a time.
+- [ ] ext4 behind the same door. `/ext4/...` opens through `fs_api`, not a second API.
+- [ ] NTFS read behind the same door. `ntfs:` list exists. Read by path does not.
+- [ ] Unmount on eject and shutdown. `fs_lwext4_unmount` is never called.
+- [ ] exFAT. One IDF `ffconf.h` flag and a rebuild. Probe already sees it.
+- [ ] Apps use `fs_api`, not raw `fopen`, for anything that may not be FAT.
+
+### 2. App loader
+
+- [ ] Replace "Load test_app" with a path from storage.
+- [ ] File viewer or a loader app picks an ELF and calls the existing load path.
+- [ ] Fail clean. Bad ELF unloads and returns to the menu. No reboot.
+- [ ] Desktop builder is a separate repo. This repo only consumes the artifact.
+- [ ] Menu stops listing Settings, Remote, Wireless, Calc, Stopwatch, Timer until they exist.
+
+### 3. Screen
+
+- [ ] Fonts beyond the one fallback. At least one small and one readable.
+- [ ] Widgets that exist: bar, label, button. Used by one app, not only the canvas demo.
+- [ ] Background that redraws dirty rows only. No full-frame fill per tick.
+- [ ] Color swap lives in the driver. One flag. Callers pass normal RGB565.
+
+### 4. Window environment
+
+- [ ] Hit test. Visible-bounds cache. Top window wins. Background returns none.
+- [ ] Parser. Measure cost on a real markup page. Cut the worst path.
+- [ ] Modes. Normal (stack, focus raises). Tiling (split). Isolation (one window, rest hidden).
+- [ ] A window can move and resize from input. Not only from code.
+- [ ] Taskbar is a window. Icons or it is removed.
+
+### 5. PC and phone
+
+- [ ] USB serial. Works. Keep it.
+- [ ] Android app. USB open works. Add the commands the watch already answers.
+- [ ] BLE. Pair, hold, sleep with a heartbeat. `CONFIG_BT_ENABLED` is unset.
+- [ ] Phone can set boot role and read a sensor. One command each.
+
+### 6. Compat
+
+- [ ] exFAT flag. Same as storage.
+- [ ] Safe unmount. Same as storage.
+- [ ] Git fetch. After the loader can use a pulled file. Not before.
+- [ ] aria2 stays deferred.
+
+---
 
 # OIRIA OS — master finish list
 
