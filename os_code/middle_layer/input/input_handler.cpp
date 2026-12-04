@@ -434,8 +434,10 @@ void TouchDevice::update()
     cst816_report_t r{};
     if (cst816_read(dev, &r) != ESP_OK) return;
     int down = r.n > 0;
-    if (down && !was_down) {
-        touch_interact_point(r.pt[0].x, r.pt[0].y, 1);
-    }
+    int16_t x = down ? r.pt[0].x : 0;
+    int16_t y = down ? r.pt[0].y : 0;
+    if (down && !was_down) touch_interact_point(x, y, 1);
+    if (r.gesture != CST816_GESTURE_NONE)
+        touch_interact_gesture((int)r.gesture, x, y);
     was_down = down;
 }
