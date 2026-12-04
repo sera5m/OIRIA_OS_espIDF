@@ -11,6 +11,7 @@ idf_component_register(
         "../code_stuff/helperfunctions.cpp"
         "../code_stuff/types.c"
         "../hardware/drivers/devices_i2c/i2cHelpers.c"
+        "../hardware/drivers/devices_i2c/i2c_bus.c"
         "../hardware/drivers/accel/bma400_driver.c"
         "../hardware/drivers/rtc/ds3231.c"
         "../hardware/drivers/mag/ist8310.c"

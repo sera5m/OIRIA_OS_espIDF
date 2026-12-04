@@ -146,3 +146,10 @@ void StartSPI() {
 
 
 #endif
+
+/* LoRa1262 (SX1262). SPI shared with SD (SPI2). CS/RST/BUSY/DIO1 are its own.
+   Probe fails if the chip does not answer. Adjust to the board. */
+#define LORA_CS   GPIO_NUM_10
+#define LORA_RST  GPIO_NUM_11
+#define LORA_BUSY GPIO_NUM_12
+#define LORA_DIO1 GPIO_NUM_13

@@ -1,12 +1,7 @@
 #pragma once
-/*
- * PN532 NFC. I2C 0x24 on the BOM breakout.
- * Why: BOM has it. Tag read is a tool feature on the same device.
- * How: state machine. Probe is an address ack. Full frame protocol is later.
- * Connection: hrs_pn532.h. Absent is optional.
- * Stub: no ISO14443. Probe only.
- */
 #include "esp_err.h"
 #include "dev_sm.h"
+#include <stddef.h>
 esp_err_t pn532_probe(void* ctx);
+esp_err_t pn532_poll_tag(uint8_t* uid, size_t cap, size_t* uid_len);
 dev_sm_t  pn532_state(void);
