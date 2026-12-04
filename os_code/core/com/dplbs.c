@@ -181,27 +181,21 @@ static void run_state(dplbs_state_t s, dplbs_ctx_t* ctx) {
             break;
 
         case DPLBS_S_SCREEN:
-            /* Screen is only critical if the active config says so.
-               Rescue pretends the screen exists and keeps the serial path. */
-            {
-                const device_entry_t* d = device_table_find("st7789");
-                if (d && d->status != DEV_STATUS_PRESENT) {
-                    if (d->criticality == DEV_CRIT_CRITICAL) {
-                        ESP_LOGW(TAG, "display critical and absent — rescue");
-                        ctx->rescue = true;
-                    } else {
-                        ESP_LOGW(TAG, "display absent — degraded, serial continues");
-                    }
-                }
-            }
-            break;
-
-        case DPLBS_S_TABLE_CHECK:
+        case DPLBS_S_TABLE_CHECK: {
+            /* Same check the apps use. Stage and result are separate.
+               Critical names go to rescue. Degraded names are logged. */
+            const char* degraded[16];
+            const char* critical[16];
+            int nd = 0, nc = 0;
+            device_table_check_full(degraded, &nd, critical, &nc, 16);
+            for (int i = 0; i < nd; ++i)
+                ESP_LOGW(TAG, "degraded: %s", degraded[i]);
+            for (int i = 0; i < nc; ++i)
+                ESP_LOGE(TAG, "critical: %s", critical[i]);
+            if (nc) ctx->rescue = true;
             device_table_dump();
-            if (device_table_any_critical_failed()) {
-                ctx->rescue = true;
-            }
             break;
+        }
 
         case DPLBS_S_MEDIUM_HW:
             fs_sys_mount();
