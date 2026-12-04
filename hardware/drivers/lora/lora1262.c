@@ -37,6 +37,11 @@ static int s_rssi, s_snr;
 #define CMD_GET_STATUS   0xC0
 #define CMD_TX_CW        0xD1
 #define CMD_CALIBRATE    0x89
+#define CMD_CAL_IMAGE    0x98
+#define CMD_SET_PA       0x95
+#define CMD_SET_TCXO     0x97
+#define CMD_SET_IRQ      0x08
+#define CMD_FALLBACK     0x93
 
 #define IRQ_TX_DONE 0x01
 #define IRQ_RX_DONE 0x02
@@ -116,9 +121,19 @@ esp_err_t lora1262_set_standby(void) {
 esp_err_t lora1262_config(uint32_t freq_hz, uint8_t sf, uint32_t bw_hz) {
     if (s != DEV_SM_READY) return ESP_ERR_INVALID_STATE;
     lora1262_set_standby();
+    /* NiceRF module has a TCXO. Without this the chip has no clock. */
+    uint8_t tcxo[4] = { 0x02, 0x00, 0x64, 0x00 }; /* 1.8 V, 5 ms */
+    xfer(CMD_SET_TCXO, tcxo, NULL, 4);
+    vTaskDelay(pdMS_TO_TICKS(5));
     uint8_t cal = 0x7F; xfer(CMD_CALIBRATE, &cal, NULL, 1);
     vTaskDelay(pdMS_TO_TICKS(5));
+    /* Image cal for 902-928. Datasheet table. */
+    uint8_t img[2] = { 0xE1, 0xE9 };
+    xfer(CMD_CAL_IMAGE, img, NULL, 2);
     uint8_t lora = 0x01; xfer(CMD_SET_PKTTYPE, &lora, NULL, 1);
+    /* SX1262 PA. Without SetPaConfig, SetTxParams does nothing useful. */
+    uint8_t pa[4] = { 0x04, 0x07, 0x00, 0x01 };
+    xfer(CMD_SET_PA, pa, NULL, 4);
     set_freq(freq_hz);
     uint8_t bw = 0x04; /* 125 kHz */
     if (bw_hz >= 500000) bw = 0x06;
@@ -133,6 +148,9 @@ esp_err_t lora1262_config(uint32_t freq_hz, uint8_t sf, uint32_t bw_hz) {
     xfer(CMD_SET_BASE, base, NULL, 2);
     uint8_t pkt[6] = { 0x00, 0x08, 0x00, 0xFF, 0x01, 0x00 }; /* preamble 8, explicit, crc */
     xfer(CMD_SET_PKTPAR, pkt, NULL, 6);
+    uint8_t irq[8] = { 0x00, 0x03, 0x00, 0x03, 0x00, 0x00, 0x00, 0x00 };
+    xfer(CMD_SET_IRQ, irq, NULL, 8); /* TX done and RX done on DIO1 */
+    uint8_t fb = 0x20; xfer(CMD_FALLBACK, &fb, NULL, 1); /* standby RC */
     uint8_t clr[2] = { 0xFF, 0xFF };
     xfer(CMD_CLR_IRQ, clr, NULL, 2);
     return ESP_OK;
