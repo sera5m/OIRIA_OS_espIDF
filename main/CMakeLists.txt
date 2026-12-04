@@ -16,6 +16,8 @@ idf_component_register(
         "../hardware/drivers/accel/motion_svc.c"
         "../hardware/drivers/power/charge_policy.c"
         "../os_code/core/rShell/ext_programs/orp.c"
+        "../os_code/core/rShell/ext_programs/app_loader.c"
+        "../os_code/core/com/hw_report.c"
         "../hardware/drivers/rtc/ds3231.c"
         "../hardware/drivers/mag/ist8310.c"
         "../hardware/drivers/nfc/pn532.c"

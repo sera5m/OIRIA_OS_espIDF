@@ -4,6 +4,7 @@
 #include <stdio.h>
 #include "hardware/drivers/sd_card/fs/fs_sys.h"
 #include "device_table.h"
+#include "hw_report.h"
 #include "boot_mode_select.h"
 #include "esp_log.h"
 #include "nvs_flash.h"
@@ -194,6 +195,7 @@ static void run_state(dplbs_state_t s, dplbs_ctx_t* ctx) {
                 ESP_LOGE(TAG, "critical: %s", critical[i]);
             if (nc) ctx->rescue = true;
             device_table_dump();
+            hw_report();
             break;
         }
 
