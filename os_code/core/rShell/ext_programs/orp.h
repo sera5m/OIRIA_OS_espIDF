@@ -13,12 +13,29 @@
 
 #define ORP_MAGIC "ORP1"
 
+/* Hardware the app wants. Same names as the device table.
+   A set bit means "I need this present or I should not start." */
+enum {
+    ORP_HW_BMA400    = 1 << 0,
+    ORP_HW_MAX30102  = 1 << 1,
+    ORP_HW_DS3231    = 1 << 2,
+    ORP_HW_IST8310   = 1 << 3,
+    ORP_HW_PN532     = 1 << 4,
+    ORP_HW_LORA      = 1 << 5,
+    ORP_HW_CST816    = 1 << 6,
+    ORP_HW_ST7789    = 1 << 7,
+    ORP_HW_SD        = 1 << 8,
+    ORP_HW_BLE       = 1 << 9,
+    ORP_HW_GAUGE     = 1 << 10,
+};
+
 typedef struct __attribute__((packed)) {
     uint32_t caps;            /* AppCapability. the services. */
+    uint32_t hw;              /* ORP_HW_* bits. the devices. */
     char     name[32];
     char     ver[16];
     char     dev[32];
-    uint8_t  pad[128 - 4 - 32 - 16 - 32];
+    uint8_t  pad[128 - 4 - 4 - 32 - 16 - 32];
 } orp_perms_t;
 
 typedef struct __attribute__((packed)) {

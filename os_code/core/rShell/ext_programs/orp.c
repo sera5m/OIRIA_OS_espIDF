@@ -47,8 +47,9 @@ esp_err_t orp_parse(const uint8_t* buf, size_t n, orp_view_t* out) {
     out->info = out->hdr.info_len ? buf + out->hdr.info_off : NULL;
     out->info_len = out->hdr.info_len;
 
-    ESP_LOGI(TAG, "%s %s by %s caps=0x%lx",
+    ESP_LOGI(TAG, "%s %s by %s caps=0x%lx hw=0x%lx",
              out->hdr.perms.name, out->hdr.perms.ver, out->hdr.perms.dev,
-             (unsigned long)out->hdr.perms.caps);
+             (unsigned long)out->hdr.perms.caps,
+             (unsigned long)out->hdr.perms.hw);
     return ESP_OK;
 }
