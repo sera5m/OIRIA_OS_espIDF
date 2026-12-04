@@ -245,6 +245,7 @@ esp_err_t fs_eject(fs_volume_t* vol, const char* target)
 {
     if (!vol) return ESP_ERR_INVALID_ARG;
     if (!target || strcmp(target, "sd") == 0 || strcmp(target, "all") == 0) {
+        fs_lwext4_unmount();
         fs_unmount(vol);
         vol->card_state = FS_CARD_REMOVED;
         ESP_LOGI(TAG, "ejected sd");

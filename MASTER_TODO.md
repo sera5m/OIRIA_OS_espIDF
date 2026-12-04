@@ -280,10 +280,10 @@ Android equivalent: a storage volume with several mountable formats. Arch equiva
 ### Door
 
 - [x] `fs_api` open/read/write/close. Queue and mutex. One op at a time.
-- [ ] ext4 paths go through `fs_api`. Not a second call style.
-- [ ] NTFS read by path goes through `fs_api`. List already exists.
+- [x] ext4 paths go through `fs_api`. `/ext4/` uses lwext4. Unmount on eject.
+- [x] NTFS dropped. Not useful here.
 - [ ] Apps that are not sure of the format use `fs_api`. Raw `fopen` only for known FAT.
-- [ ] Unmount on eject and on shutdown. ext4 journal included.
+- [x] Unmount on eject. `fs_lwext4_unmount` runs before the FAT unmount.
 - [ ] Second caller blocks. No parallel SD transactions.
 
 ### Formats

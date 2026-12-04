@@ -1,5 +1,6 @@
 #include "fs_api.h"
-#include "fs_ntfs.h"
+#include "fs_lwext4.h"
+#include "ext4.h"
 #include "esp_log.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
@@ -15,6 +16,8 @@ static const char* TAG = "fsapi";
 
 typedef struct {
     FILE* f;
+    ext4_file ef;
+    int   ext4;
     int   used;
 } fs_slot_t;
 
@@ -22,9 +25,9 @@ static QueueHandle_t s_q;
 static fs_slot_t     s_fd[FS_FD_MAX];
 static SemaphoreHandle_t s_mu;
 
-static int slot_alloc(FILE* f) {
+static int slot_alloc(void) {
     for (int i = 0; i < FS_FD_MAX; ++i) {
-        if (!s_fd[i].used) { s_fd[i].f = f; s_fd[i].used = 1; return i; }
+        if (!s_fd[i].used) { s_fd[i].used = 1; s_fd[i].f = NULL; s_fd[i].ext4 = 0; return i; }
     }
     return -1;
 }
@@ -35,26 +38,43 @@ static void run_one(fs_req_t* r) {
     switch (r->op) {
         case FS_OP_OPEN: {
             const char* mode = r->flags == 1 ? "wb" : r->flags == 2 ? "ab" : "rb";
-            FILE* f = fopen(r->path, mode);
-            if (!f) { r->result = ESP_FAIL; r->fd = -1; break; }
-            int fd = slot_alloc(f);
-            if (fd < 0) { fclose(f); r->result = ESP_ERR_NO_MEM; r->fd = -1; break; }
+            int fd = slot_alloc();
+            if (fd < 0) { r->result = ESP_ERR_NO_MEM; r->fd = -1; break; }
+            if (r->path && strncmp(r->path, "/ext4/", 6) == 0 && fs_lwext4_mounted()) {
+                if (ext4_fopen(&s_fd[fd].ef, r->path, mode) != EOK) {
+                    s_fd[fd].used = 0; r->result = ESP_FAIL; r->fd = -1; break;
+                }
+                s_fd[fd].ext4 = 1;
+            } else {
+                FILE* f = fopen(r->path, mode);
+                if (!f) { s_fd[fd].used = 0; r->result = ESP_FAIL; r->fd = -1; break; }
+                s_fd[fd].f = f;
+            }
             r->fd = fd;
             break;
         }
         case FS_OP_READ: {
             if (r->fd < 0 || r->fd >= FS_FD_MAX || !s_fd[r->fd].used) { r->result = ESP_ERR_INVALID_ARG; break; }
-            r->got = fread(r->buf, 1, r->len, s_fd[r->fd].f);
+            if (s_fd[r->fd].ext4) {
+                size_t n = 0;
+                if (ext4_fread(&s_fd[r->fd].ef, r->buf, r->len, &n) != EOK) r->result = ESP_FAIL;
+                r->got = n;
+            } else r->got = fread(r->buf, 1, r->len, s_fd[r->fd].f);
             break;
         }
         case FS_OP_WRITE: {
             if (r->fd < 0 || r->fd >= FS_FD_MAX || !s_fd[r->fd].used) { r->result = ESP_ERR_INVALID_ARG; break; }
-            r->got = fwrite(r->buf, 1, r->len, s_fd[r->fd].f);
+            if (s_fd[r->fd].ext4) {
+                size_t n = 0;
+                if (ext4_fwrite(&s_fd[r->fd].ef, r->buf, r->len, &n) != EOK) r->result = ESP_FAIL;
+                r->got = n;
+            } else r->got = fwrite(r->buf, 1, r->len, s_fd[r->fd].f);
             break;
         }
         case FS_OP_CLOSE: {
             if (r->fd < 0 || r->fd >= FS_FD_MAX || !s_fd[r->fd].used) { r->result = ESP_ERR_INVALID_ARG; break; }
-            fclose(s_fd[r->fd].f);
+            if (s_fd[r->fd].ext4) ext4_fclose(&s_fd[r->fd].ef);
+            else if (s_fd[r->fd].f) fclose(s_fd[r->fd].f);
             s_fd[r->fd].used = 0;
             break;
         }

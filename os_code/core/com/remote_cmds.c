@@ -167,7 +167,7 @@ bool remote_handle_line(const char *line)
         } else if (strncasecmp(p, "sys", 3) == 0) {
             reply(fs_sys_mounted() ? "fs: /sys mounted\r\n" : "fs: /sys absent\r\n");
         } else {
-            reply("err: /fs list|ext4|mount|eject|reformat|query|get|sys|ntfs\r\n");
+            reply("err: /fs list|ext4|mount|eject|reformat|query|get|sys\r\n");
         }
         return true;
     }
