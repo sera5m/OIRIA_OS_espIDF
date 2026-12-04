@@ -14,6 +14,7 @@
 #include <stdint.h>
 #include <stdbool.h>
 #include "esp_err.h"
+#include "check_stage.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -100,27 +101,28 @@ void device_table_dump(void);
 /* App request. An app says "I need this device at this level."
    The registry looks it up in the runtime table and answers.
    States are the answer. No second list of devices. */
-typedef enum {
-    DEV_REQ_IDLE = 0,
-    DEV_REQ_LOOKUP,
-    DEV_REQ_MATCH,       /* present, meets the ask */
-    DEV_REQ_DEGRADED,    /* present but below the ask, or absent and ask is degraded */
-    DEV_REQ_MISSING,     /* absent and the ask was critical */
-    DEV_REQ_UNKNOWN      /* name is not in the compile-time registry */
-} dev_req_state_t;
-
 typedef struct {
-    const char*          name;     /* "bma400". same string as the registry. */
-    device_criticality_t need;     /* how badly the app wants it */
-    dev_req_state_t      state;
-    const device_entry_t* found;   /* NULL if not in the runtime table */
+    const char*          name;
+    device_criticality_t need;
+    check_stage_t        stage;
+    check_result_t       result;
+    const device_entry_t* found;
 } dev_request_t;
 
-/* Check one request. Fills state and found. */
+/* One request. Stage goes INIT, SEARCH, DONE. Result is separate. */
 void device_table_check(dev_request_t* req);
 
-/* Check a list. Returns how many are MISSING. */
-int device_table_check_all(dev_request_t* reqs, int n);
+/* A list. Fills degraded[] and critical[] with the names that landed there.
+   Returns how many are MISSING or UNKNOWN. */
+int device_table_check_all(dev_request_t* reqs, int n,
+                           const char** degraded, int* n_degraded,
+                           const char** critical, int* n_critical,
+                           int max_out);
+
+/* Full table. Walks every runtime entry. Same two lists. */
+int device_table_check_full(const char** degraded, int* n_degraded,
+                            const char** critical, int* n_critical,
+                            int max_out);
 
 #ifdef __cplusplus
 }

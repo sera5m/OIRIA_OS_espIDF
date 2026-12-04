@@ -26,7 +26,8 @@ static inline int orp_hw_to_requests(uint32_t hw, dev_request_t* out, int max) {
         if (hw & map[i].bit) {
             out[n].name = map[i].name;
             out[n].need = DEV_CRIT_CRITICAL;
-            out[n].state = DEV_REQ_IDLE;
+            out[n].stage = CHECK_STAGE_INIT;
+            out[n].result = CHECK_OK;
             out[n].found = 0;
             n++;
         }

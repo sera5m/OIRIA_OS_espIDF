@@ -135,31 +135,60 @@ void device_table_dump(void) {
 
 void device_table_check(dev_request_t* req) {
     if (!req) return;
-    req->state = DEV_REQ_LOOKUP;
+    req->stage = CHECK_STAGE_SEARCH;
     req->found = device_table_find(req->name);
     if (!req->found) {
-        /* Not in the runtime table. Is it even a known driver? */
         int known = 0;
         for (int i = 0; i < g_hw_auto_registry_count; ++i)
             if (g_hw_auto_registry[i].name && strcmp(g_hw_auto_registry[i].name, req->name) == 0)
                 known = 1;
-        req->state = known ? DEV_REQ_MISSING : DEV_REQ_UNKNOWN;
+        req->result = known ? CHECK_MISSING : CHECK_UNKNOWN;
+        req->stage = CHECK_STAGE_DONE;
         return;
     }
     if (req->found->status == DEV_STATUS_PRESENT || req->found->status == DEV_STATUS_VIRTUAL) {
-        req->state = DEV_REQ_MATCH;
+        req->result = CHECK_OK;
+        req->stage = CHECK_STAGE_DONE;
         return;
     }
-    /* Absent or error. Critical ask is a miss. Anything less is degraded. */
-    req->state = (req->need == DEV_CRIT_CRITICAL) ? DEV_REQ_MISSING : DEV_REQ_DEGRADED;
+    req->result = (req->need == DEV_CRIT_CRITICAL) ? CHECK_MISSING : CHECK_DEGRADED;
+    req->stage = CHECK_STAGE_DONE;
 }
 
-int device_table_check_all(dev_request_t* reqs, int n) {
-    int missing = 0;
+int device_table_check_all(dev_request_t* reqs, int n,
+                           const char** degraded, int* n_degraded,
+                           const char** critical, int* n_critical,
+                           int max_out) {
+    int bad = 0, nd = 0, nc = 0;
     for (int i = 0; i < n; ++i) {
+        reqs[i].stage = CHECK_STAGE_INIT;
         device_table_check(&reqs[i]);
-        if (reqs[i].state == DEV_REQ_MISSING || reqs[i].state == DEV_REQ_UNKNOWN)
-            missing++;
+        if (reqs[i].result == CHECK_DEGRADED && degraded && nd < max_out)
+            degraded[nd++] = reqs[i].name;
+        if ((reqs[i].result == CHECK_MISSING || reqs[i].result == CHECK_UNKNOWN) && critical && nc < max_out)
+            critical[nc++] = reqs[i].name;
+        if (reqs[i].result == CHECK_MISSING || reqs[i].result == CHECK_UNKNOWN)
+            bad++;
     }
-    return missing;
+    if (n_degraded) *n_degraded = nd;
+    if (n_critical) *n_critical = nc;
+    return bad;
+}
+
+int device_table_check_full(const char** degraded, int* n_degraded,
+                            const char** critical, int* n_critical,
+                            int max_out) {
+    int nd = 0, nc = 0;
+    for (int i = 0; i < g_device_table_count; ++i) {
+        device_entry_t* e = &g_device_table[i];
+        int down = e->status == DEV_STATUS_ABSENT || e->status == DEV_STATUS_ERROR;
+        if (!down) continue;
+        if (e->criticality == DEV_CRIT_CRITICAL && critical && nc < max_out)
+            critical[nc++] = e->name;
+        else if (degraded && nd < max_out)
+            degraded[nd++] = e->name;
+    }
+    if (n_degraded) *n_degraded = nd;
+    if (n_critical) *n_critical = nc;
+    return nc;
 }
