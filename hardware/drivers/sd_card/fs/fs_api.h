@@ -4,6 +4,9 @@
  * Requests go on a queue. A worker runs them one at a time.
  * The SD driver does not do simultaneous I/O, so different sectors
  * still wait. Callers block on their own completion.
+ *
+ * Use this for any path you are not sure is FAT. /ext4/ is handled here.
+ * Raw fopen is only for a path you know is the FAT mount.
  */
 #include "esp_err.h"
 #include <stddef.h>

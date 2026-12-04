@@ -5,6 +5,7 @@
 #include "hardware/drivers/lcd/fonts/font_avr_classics.h"
 #include "hardware/drivers/encoders/ky040_driver.hpp"
 #include "esp_log.h"
+#include "fs_manager.h"
 #include "esp_sleep.h"
 #include "esp_system.h"
 #include "nvs_flash.h"
@@ -264,6 +265,7 @@ bool boot_serial_handle_line(const char *line, boot_role_t *out_role)
 
     if (strncasecmp(p, "shutdown", 8) == 0) {
         serial_write("shutting down\r\n");
+        fs_shutdown();
         vTaskDelay(pdMS_TO_TICKS(200));
         esp_deep_sleep_start();
         return true; // never reaches

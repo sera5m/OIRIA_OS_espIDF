@@ -13,7 +13,7 @@ Spec for the three foundations (drivers and kernel gaps, kernel rework, loader a
 
 Work that is in the tree. Not a claim it has been run on hardware.
 
-- Storage door. `fs_api` queue and mutex. POSIX paths. ext4 and NTFS read are not behind it yet.
+- Storage door. `fs_api` queue and mutex. `/ext4/` behind it. NTFS dropped.
 - Drivers registered. DS3231, IST8310, PN532, LoRa1262 have real protocols and an `hrs_` row. Encoder, button, USB serial have probes.
 - Motion. Background steps, tilt, which-way-up. Rate and range with an owner lock.
 - NFC. Classic and Ultralight read/write. `.nfc` is `OFV_NFC`. DESFire is not handled.
@@ -282,9 +282,9 @@ Android equivalent: a storage volume with several mountable formats. Arch equiva
 - [x] `fs_api` open/read/write/close. Queue and mutex. One op at a time.
 - [x] ext4 paths go through `fs_api`. `/ext4/` uses lwext4. Unmount on eject.
 - [x] NTFS dropped. Not useful here.
-- [ ] Apps that are not sure of the format use `fs_api`. Raw `fopen` only for known FAT.
-- [x] Unmount on eject. `fs_lwext4_unmount` runs before the FAT unmount.
-- [ ] Second caller blocks. No parallel SD transactions.
+- [x] Apps that are not sure of the format use `fs_api`. Raw `fopen` only for known FAT. Stated on the door.
+- [x] Unmount on eject and on shutdown. `fs_shutdown` closes ext4 then FAT.
+- [x] Second caller blocks. One worker. Each caller waits on its own completion.
 
 ### Formats
 

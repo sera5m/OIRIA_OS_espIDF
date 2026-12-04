@@ -241,6 +241,14 @@ esp_err_t fs_mount(fs_volume_t* vol, const char* target)
     return ESP_ERR_NOT_SUPPORTED;
 }
 
+esp_err_t fs_shutdown(void)
+{
+    fs_lwext4_unmount();
+    fs_volume_t* v = fs_get_last_volume();
+    if (v) fs_unmount(v);
+    return ESP_OK;
+}
+
 esp_err_t fs_eject(fs_volume_t* vol, const char* target)
 {
     if (!vol) return ESP_ERR_INVALID_ARG;

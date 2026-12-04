@@ -74,3 +74,5 @@ esp_err_t fs_poll(fs_volume_t* vol);
 /* Mount or eject. target is "sd", "usb", or "all". */
 esp_err_t fs_mount(fs_volume_t* vol, const char* target);
 esp_err_t fs_eject(fs_volume_t* vol, const char* target);
+
+esp_err_t fs_shutdown(void);
