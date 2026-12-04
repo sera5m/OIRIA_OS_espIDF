@@ -153,3 +153,9 @@ void StartSPI() {
 #define LORA_RST  GPIO_NUM_11
 #define LORA_BUSY GPIO_NUM_12
 #define LORA_DIO1 GPIO_NUM_13
+
+/* Next spin. TP4056 CE is active low. MAX17048 is the gauge.
+   Buzzer is a GPIO. Set to the real pins when the board is revised. */
+#define CHARGE_CE   GPIO_NUM_NC
+#define CHARGE_BEEP GPIO_NUM_NC
+#define GAUGE_ALERT GPIO_NUM_NC

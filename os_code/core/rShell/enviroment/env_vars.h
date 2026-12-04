@@ -131,6 +131,8 @@ typedef struct {
 
     // Bytes reserved for the heart-rate NVS log. Power of two, max 1024.
     uint16_t hrStorageBytes;
+    uint8_t  chargeEnabled;   /* 0 off until conf */
+    int8_t   chargeSoc;       /* -1 unknown */
 
     uint8_t batteryPercent;
     bool charging;

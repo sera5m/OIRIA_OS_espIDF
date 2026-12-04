@@ -14,6 +14,7 @@ idf_component_register(
         "../hardware/drivers/devices_i2c/i2c_bus.c"
         "../hardware/drivers/accel/bma400_driver.c"
         "../hardware/drivers/accel/motion_svc.c"
+        "../hardware/drivers/power/charge_policy.c"
         "../hardware/drivers/rtc/ds3231.c"
         "../hardware/drivers/mag/ist8310.c"
         "../hardware/drivers/nfc/pn532.c"
