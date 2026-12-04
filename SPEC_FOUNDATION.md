@@ -114,3 +114,16 @@ You copy `app.elf` and `app.json` to `/sdcard/apps/<name>/`, pick it on the devi
 2. Resource table and wake subscribe. Kernel rework, no new scheduler.
 3. Loader picker and failure path. Builder repo emits the artifact.
 4. Apps. After the three above.
+
+
+---
+
+## Next: sleep and wake
+
+Drivers are registered. The next gap is sleep and wake.
+
+- An app cannot subscribe to a wake reason. The reason is logged and dropped.
+- ULP force tag and BMA400 shake-wake exist. Nothing resumes an app from them.
+- Performance mode is still missing. It waits on the resource table.
+
+Loader and builder wait on this. An app that is not loaded cannot subscribe.
