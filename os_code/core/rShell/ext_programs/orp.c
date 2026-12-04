@@ -1,53 +1,54 @@
 #include "orp.h"
 #include "esp_log.h"
-#include <stdlib.h>
 #include <string.h>
 
 /*
- * Layout, little-endian:
- *   4  magic "ORP1"
- *   2  count
- *   repeated:
- *     2  tag
- *     4  length
- *     length bytes
- * Why not zip: inflate is CPU and a library. A length is a copy.
+ * Parse only. No copy, no inflate. Offsets are checked against n.
+ * The caller uses the view. It does not own the bytes.
  */
 static const char* TAG = "orp";
 
-static uint16_t ru16(const uint8_t* p) { return p[0] | (p[1] << 8); }
 static uint32_t ru32(const uint8_t* p) {
     return p[0] | (p[1]<<8) | (p[2]<<16) | (p[3]<<24);
 }
+static uint16_t ru16(const uint8_t* p) { return p[0] | (p[1]<<8); }
 
-esp_err_t orp_open(const uint8_t* buf, size_t n, orp_t* out) {
-    if (!buf || !out || n < 6) return ESP_ERR_INVALID_ARG;
-    if (memcmp(buf, "ORP1", 4) != 0) return ESP_ERR_INVALID_ARG;
-    memset(out, 0, sizeof(*out));
-    uint16_t count = ru16(buf + 4);
-    size_t at = 6;
-    for (uint16_t i = 0; i < count; ++i) {
-        if (at + 6 > n) { orp_free(out); return ESP_ERR_INVALID_SIZE; }
-        uint16_t tag = ru16(buf + at);
-        uint32_t len = ru32(buf + at + 2);
-        at += 6;
-        if (at + len > n) { orp_free(out); return ESP_ERR_INVALID_SIZE; }
-        if (tag == ORP_TAG_ELF || tag == ORP_TAG_ASSETS) {
-            uint8_t* b = malloc(len ? len : 1);
-            if (!b) { orp_free(out); return ESP_ERR_NO_MEM; }
-            memcpy(b, buf + at, len);
-            if (tag == ORP_TAG_ELF) { out->elf = b; out->elf_len = len; }
-            else { out->assets = b; out->assets_len = len; }
-        }
-        at += len;
-    }
-    if (!out->elf) { orp_free(out); return ESP_ERR_NOT_FOUND; }
-    ESP_LOGI(TAG, "elf %u assets %u", (unsigned)out->elf_len, (unsigned)out->assets_len);
-    return ESP_OK;
+static int in_range(size_t n, uint32_t off, uint32_t len) {
+    return len == 0 || (off < n && (size_t)off + len <= n);
 }
 
-void orp_free(orp_t* p) {
-    if (!p) return;
-    free(p->elf); free(p->assets);
-    memset(p, 0, sizeof(*p));
+esp_err_t orp_parse(const uint8_t* buf, size_t n, orp_view_t* out) {
+    if (!buf || !out || n < sizeof(orp_header_t)) return ESP_ERR_INVALID_ARG;
+    if (memcmp(buf, ORP_MAGIC, 4) != 0) return ESP_ERR_INVALID_ARG;
+    memset(out, 0, sizeof(*out));
+    const uint8_t* p = buf;
+    memcpy(out->hdr.magic, p, 4);
+    out->hdr.fmt_ver = ru16(p + 4);
+    out->hdr.flags   = ru16(p + 6);
+    memcpy(&out->hdr.perms, p + 8, sizeof(orp_perms_t));
+    memcpy(out->hdr.reserved, p + 8 + sizeof(orp_perms_t), 64);
+    size_t base = 8 + sizeof(orp_perms_t) + 64;
+    out->hdr.elf_off    = ru32(p + base);
+    out->hdr.elf_len    = ru32(p + base + 4);
+    out->hdr.assets_off = ru32(p + base + 8);
+    out->hdr.assets_len = ru32(p + base + 12);
+    out->hdr.info_off   = ru32(p + base + 16);
+    out->hdr.info_len   = ru32(p + base + 20);
+    out->hdr.prereq_off = ru32(p + base + 24);
+
+    if (!in_range(n, out->hdr.elf_off, out->hdr.elf_len)) return ESP_ERR_INVALID_SIZE;
+    if (!in_range(n, out->hdr.assets_off, out->hdr.assets_len)) return ESP_ERR_INVALID_SIZE;
+    if (!in_range(n, out->hdr.info_off, out->hdr.info_len)) return ESP_ERR_INVALID_SIZE;
+
+    out->elf = buf + out->hdr.elf_off;
+    out->elf_len = out->hdr.elf_len;
+    out->assets = out->hdr.assets_len ? buf + out->hdr.assets_off : NULL;
+    out->assets_len = out->hdr.assets_len;
+    out->info = out->hdr.info_len ? buf + out->hdr.info_off : NULL;
+    out->info_len = out->hdr.info_len;
+
+    ESP_LOGI(TAG, "%s %s by %s caps=0x%lx",
+             out->hdr.perms.name, out->hdr.perms.ver, out->hdr.perms.dev,
+             (unsigned long)out->hdr.perms.caps);
+    return ESP_OK;
 }

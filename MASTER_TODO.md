@@ -25,7 +25,7 @@ Work that is in the tree. Not a claim it has been run on hardware.
 
 ## Order
 
-- [x] App package is `.orp`. Length-prefixed box. Magic ORP1, then tag/length/bytes. No compression. ELF stays ELF.
+- [x] App package is `.orp`. Fixed header. 128-byte perms (caps, services, name, ver, dev), 64 reserved, then offsets to elf, assets, info, and a prereq file inside assets.
 
 Shared pieces first. An app that needs a piece waits.
 
