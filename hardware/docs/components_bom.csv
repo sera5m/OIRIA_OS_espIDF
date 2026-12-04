@@ -33,4 +33,4 @@ Qty,Component Category,Schematic Ref,Specific Part Number & Description,Recommen
 5,Passive,,"Capacitor, 10µF",
 2,Passive,,"Capacitor, 4.7µF",
 1,Passive,,"Capacitor, 1µF",
-5,Passive,,"Capacitor, 0.1µF"
+5,Passive,,"Capacitor, 0.1µF"1,Power (next spin),U?,"MAX17048 fuel gauge (I2C 0x36, single cell, no sense resistor). Not on this board. Candidate for the revision.",

@@ -389,7 +389,7 @@ This is under-established.
 
 - [x] Settings app. Time, link state, about. Registered as SettingsApp.
 - [x] Time. S_TIME probes DS3231. No RTC means uptime baseline.
-- [ ] Battery. Fuel gauge if present. If not, say so.
+- [ ] Battery. No fuel gauge on the current board. Charger is a TP4056. Next spin: MAX17048 (I2C, single cell, no sense resistor, ~3 uA hibernate). LC709203F is the alternate.
 - [ ] File manager. List, open, delete on SD. Confirm.
 - [ ] Installer. No uploader in this repo. Desktop builder is implied. Either add or remove the claim.
 - [ ] Package catalog. oiria-index exists. Confirm a watch can pull an approved package.
