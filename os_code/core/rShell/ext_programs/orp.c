@@ -27,7 +27,7 @@ esp_err_t orp_parse(const uint8_t* buf, size_t n, orp_view_t* out) {
     out->hdr.flags   = ru16(p + 6);
     memcpy(&out->hdr.perms, p + 8, sizeof(orp_perms_t));
     memcpy(out->hdr.reserved, p + 8 + sizeof(orp_perms_t), 64);
-    size_t base = 8 + sizeof(orp_perms_t) + 64;
+    size_t base = 8 + sizeof(orp_perms_t) + 64; /* magic+ver+flags + 128 + 64 */
     out->hdr.elf_off    = ru32(p + base);
     out->hdr.elf_len    = ru32(p + base + 4);
     out->hdr.assets_off = ru32(p + base + 8);
