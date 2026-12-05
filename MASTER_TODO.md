@@ -435,6 +435,49 @@ Data-table polymorphic lean boot system. Ordered state machine. Merges /sss, ULP
 - [ ] Device table add/find/dump.
 - [ ] /sss, ULP force-wake, wake reason enum.
 
+
+## App loading
+
+The package is a `.orp`. The header is the identity. The ELF is the code. Symbols are exported by component, not as one flat list.
+
+### Package
+
+- [x] `.orp` is `OFV_ORP`. The filesystem does not treat it as text.
+- [x] Header. Magic `ORP1`. 128-byte perms: `caps` is `AppCapability`, `hw` is the device bits, name, version, dev.
+- [x] 64 bytes reserved.
+- [x] Offsets to the ELF, the assets, an info blob, and a prereq file inside the assets.
+- [ ] Desktop packer. Writes the header and concatenates the ELF and the assets. No compression.
+- [ ] Prereq file format. A list of names and where to get them. The watch reads it. It does not fetch.
+
+### Loader door
+
+- [x] `app_load_orp`. Reads the file, parses the header, asks the hardware check.
+- [x] A critical miss refuses the load. Same check boot uses.
+- [ ] Hand the ELF bytes to `RshellElifLoader` without writing a side file.
+- [ ] Register the loaded app with the app manager under the header name.
+- [ ] Unload drops the window, the symbol use, and the ELF. No leftover.
+- [ ] Bad package returns to the menu with a message. Not a crash.
+- [ ] Menu entry is "Load app", not "Load test_app".
+
+### Symbol linking
+
+Exported by component. An app only resolves what that component published.
+
+- [ ] `fs_api`. open, read, write, close.
+- [ ] Window. create, destroy, raise.
+- [ ] Input. subscribe, the event struct.
+- [ ] Log. `ESP_LOG*`.
+- [ ] Device table. `device_table_find`, `device_table_check`.
+- [ ] Nothing else. No raw GPIO, no task create, unless `caps` allows it and the component exported it.
+- [ ] `symbols.py` against the firmware ELF, or `ESP_ELFSYM_EXPORT` per component. One table, generated.
+- [ ] A missing symbol fails the load. It does not run half-linked.
+
+### Desktop builder
+
+- [ ] An ESP-IDF project that ends in `project_elf`. Output is a Xtensa ELF, not a host binary.
+- [ ] Packer wraps it in a `.orp` with the header filled from a manifest.
+- [ ] The README claim matches this. Until the packer exists, the claim is ahead of the code.
+
 ## Order
 
 1. Touch hit testing and the on-screen keyboard. The UI is unusable without them.
