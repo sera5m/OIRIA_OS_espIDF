@@ -129,24 +129,7 @@ static const char* TAG = "main";
 extern const uint8_t _binary_os_conf_start[] __attribute__((weak));
 extern const uint8_t _binary_os_conf_end[]   __attribute__((weak));
 
-// Runtime power / link policy from conf (not all are in EnvConfig yet)
-typedef enum {
-    OS_POWER_NORMAL = 0,
-    OS_POWER_DEEP_SLEEP,
-    OS_POWER_STAY_AWAKE,
-} os_power_mode_t;
-
-typedef enum {
-    OS_RC_PROTO_NONE = 0,
-    OS_RC_PROTO_RSDOM,
-    OS_RC_PROTO_UART_RAW,
-} os_rc_proto_t;
-
-typedef enum {
-    OS_UART_CLIENT = 0,
-    OS_UART_SERVER,
-    OS_UART_PUPPET,
-} os_uart_link_t;
+#include "Fboot/os_conf_policy.h"
 
 struct OsConfExtras {
     os_power_mode_t power_mode;
@@ -177,71 +160,100 @@ static bool os_conf_truthy(const char* v) {
     return false;
 }
 
+typedef enum {
+    CK_NONE = 0,
+    CK_HR_STORAGE, CK_FPS, CK_FRAME_THROTTLE, CK_USE_THROTTLE,
+    CK_BRIGHTNESS, CK_DIM_W, CK_DIM_H, CK_GAMMA,
+    CK_HEADLESS, CK_DEBUG, CK_SAFE, CK_CPU_MHZ, CK_CPU_SCALE,
+    CK_POWER, CK_BOOT_ROLE, CK_REMOTE, CK_RC_PROTO, CK_UART_ROLE
+} conf_key_t;
+
+static conf_key_t conf_key_id(const char* key) {
+    struct { const char* name; conf_key_t id; } map[] = {
+        {"hrStorageBytes", CK_HR_STORAGE}, {"fpsTarget", CK_FPS},
+        {"framethrottle_target", CK_FRAME_THROTTLE}, {"UseFrameThrottle", CK_USE_THROTTLE},
+        {"brightness", CK_BRIGHTNESS}, {"screen_dim_w", CK_DIM_W}, {"screen_dim_h", CK_DIM_H},
+        {"screenGamma", CK_GAMMA}, {"headless", CK_HEADLESS}, {"debugMode", CK_DEBUG},
+        {"safeMode", CK_SAFE}, {"cpuMhzTarget", CK_CPU_MHZ}, {"enableCpuScaling", CK_CPU_SCALE},
+        {"powerMode", CK_POWER}, {"bootRole", CK_BOOT_ROLE}, {"isRemoteControl", CK_REMOTE},
+        {"remoteControlProtocol", CK_RC_PROTO}, {"uartLinkRole", CK_UART_ROLE},
+    };
+    for (size_t i = 0; i < sizeof(map)/sizeof(map[0]); ++i)
+        if (!strcmp(key, map[i].name)) return map[i].id;
+    return CK_NONE;
+}
+
+static int clamp_i(int v, int lo, int hi) {
+    if (v < lo) return lo;
+    if (v > hi) return hi;
+    return v;
+}
+
 static void os_conf_apply_key(const char* key, const char* val) {
     if (!key || !val) return;
-
-    // --- window / EnvConfig ---
-        if (!strcmp(key, "hrStorageBytes")) {
+    switch (conf_key_id(key)) {
+    case CK_HR_STORAGE: {
         int v = atoi(val);
         if (v >= 64 && v <= 1024) v_env.hrStorageBytes = (uint16_t)v;
-    } else if (!strcmp(key, "fpsTarget")) {
-
+        break;
+    }
+    case CK_FPS: {
         int v = atoi(val);
         if (v > 0 && v <= 240) v_env.fpsTarget = (uint16_t)v;
-    } else if (!strcmp(key, "framethrottle_target")) {
+        break;
+    }
+    case CK_FRAME_THROTTLE: {
         int v = atoi(val);
         if (v > 0 && v <= 240) v_env.framethrottle_target = (uint16_t)v;
-    } else if (!strcmp(key, "UseFrameThrottle")) {
-        v_env.UseFrameThrottle = os_conf_truthy(val);
-    } else if (!strcmp(key, "brightness")) {
-        int v = atoi(val);
-        if (v < 0) v = 0;
-        if (v > 100) v = 100;
-        v_env.brightness = (uint8_t)v;
-    } else if (!strcmp(key, "screen_dim_w")) {
+        break;
+    }
+    case CK_USE_THROTTLE: v_env.UseFrameThrottle = os_conf_truthy(val); break;
+    case CK_BRIGHTNESS:   v_env.brightness = (uint8_t)clamp_i(atoi(val), 0, 100); break;
+    case CK_DIM_W: {
         int v = atoi(val);
         if (v > 0 && v <= 1024) v_env.screen_dim_w = (uint16_t)v;
-    } else if (!strcmp(key, "screen_dim_h")) {
+        break;
+    }
+    case CK_DIM_H: {
         int v = atoi(val);
         if (v > 0 && v <= 1024) v_env.screen_dim_h = (uint16_t)v;
-    } else if (!strcmp(key, "screenGamma")) {
-        v_env.screenGamma = (float)atof(val);
-    } else if (!strcmp(key, "headless")) {
-        v_env.headless = os_conf_truthy(val);
-    } else if (!strcmp(key, "debugMode")) {
-        v_env.debugMode = os_conf_truthy(val);
-    } else if (!strcmp(key, "safeMode")) {
-        v_env.safeMode = os_conf_truthy(val);
-    } else if (!strcmp(key, "cpuMhzTarget")) {
+        break;
+    }
+    case CK_GAMMA: v_env.screenGamma = (float)atof(val); break;
+    case CK_HEADLESS: v_env.headless = os_conf_truthy(val); break;
+    case CK_DEBUG:    v_env.debugMode = os_conf_truthy(val); break;
+    case CK_SAFE:     v_env.safeMode = os_conf_truthy(val); break;
+    case CK_CPU_MHZ: {
         int v = atoi(val);
         if (v >= 40 && v <= 240) v_env.cpuMhzTarget = (uint16_t)v;
-    } else if (!strcmp(key, "enableCpuScaling")) {
-        v_env.enableCpuScaling = os_conf_truthy(val);
-
-    // --- power ---
-    } else if (!strcmp(key, "powerMode")) {
+        break;
+    }
+    case CK_CPU_SCALE: v_env.enableCpuScaling = os_conf_truthy(val); break;
+    case CK_POWER:
         if (!strcasecmp(val, "deep_sleep"))      g_os_extras.power_mode = OS_POWER_DEEP_SLEEP;
         else if (!strcasecmp(val, "stay_awake")) g_os_extras.power_mode = OS_POWER_STAY_AWAKE;
         else                                     g_os_extras.power_mode = OS_POWER_NORMAL;
-
-    // --- boot role / collab ---
-    } else if (!strcmp(key, "bootRole")) {
+        break;
+    case CK_BOOT_ROLE:
         g_os_extras.boot_role_set = true;
         if (!strcasecmp(val, "tyrant"))      g_os_extras.boot_role = BOOT_ROLE_TYRANT;
         else if (!strcasecmp(val, "puppet")) g_os_extras.boot_role = BOOT_ROLE_PUPPET;
         else                                 g_os_extras.boot_role = BOOT_ROLE_SOLO;
-    } else if (!strcmp(key, "isRemoteControl")) {
-        g_os_extras.is_remote_control = os_conf_truthy(val);
-    } else if (!strcmp(key, "remoteControlProtocol")) {
+        break;
+    case CK_REMOTE: g_os_extras.is_remote_control = os_conf_truthy(val); break;
+    case CK_RC_PROTO:
         if (!strcasecmp(val, "rsdom"))         g_os_extras.rc_proto = OS_RC_PROTO_RSDOM;
         else if (!strcasecmp(val, "uart_raw")) g_os_extras.rc_proto = OS_RC_PROTO_UART_RAW;
         else                                   g_os_extras.rc_proto = OS_RC_PROTO_NONE;
-    } else if (!strcmp(key, "uartLinkRole")) {
+        break;
+    case CK_UART_ROLE:
         if (!strcasecmp(val, "server"))      g_os_extras.uart_link = OS_UART_SERVER;
         else if (!strcasecmp(val, "puppet")) g_os_extras.uart_link = OS_UART_PUPPET;
         else                                 g_os_extras.uart_link = OS_UART_CLIENT;
-    } else {
+        break;
+    default:
         ESP_LOGD(TAG, "os.conf: unknown key '%s'", key);
+        break;
     }
 }
 
