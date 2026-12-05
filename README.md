@@ -92,3 +92,6 @@ git submodule update --init --recursive   # optional, fills third_party/topletho
 ```
 
 See `readme.md` for the longer manual page, plus `TOPLETHOS.md`, `SIGGEN.md`, `BUILD.md`.
+
+
+App packages are `.orp`. See [ORP.md](ORP.md).
