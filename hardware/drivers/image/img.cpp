@@ -23,7 +23,7 @@
  * Scale is nearest neighbor. One sample per dest pixel.
  * No intermediate full-size buffer for BMP and TGA.
  * JPEG uses jpegdec's own half/quarter/eighth, then the same scale.
- * WebP / SVG / HDR decode to temp then nearest-neighbor scale.
+ * WebP / SVG decode to temp then nearest-neighbor scale.
  */
 static const char* TAG = "img";
 
@@ -210,20 +210,6 @@ static bool load_svg(const char* path, uint16_t* dest, int dw, int dh) {
     return true;
 }
 
-// Simple Radiance HDR (RGBE) decoder with basic tone map -- STUB: full RLE path not complete
-static bool load_hdr(FILE* f, uint16_t* dest, int dw, int dh) {
-    ESP_LOGW(TAG, "HDR decoder is a stub (full RLE + tone-map pending)");
-    (void)f; (void)dest; (void)dw; (void)dh;
-    return false;
-}
-
-// ICO: pick first entry, if PNG dispatch, else treat as BMP-like -- STUB
-static bool load_ico(const char* path, uint16_t* dest, int dw, int dh) {
-    ESP_LOGW(TAG, "ICO decoder is a stub (extract + dispatch to PNG/BMP pending)");
-    (void)path; (void)dest; (void)dw; (void)dh;
-    return false;
-}
-
 bool img_load(const char* path, uint16_t* dest, int dw, int dh) {
     if (!path || !dest || dw <= 0 || dh <= 0) return false;
     OFV_Mode mode = OFV_GetModeFromPath(path);
@@ -243,12 +229,11 @@ bool img_load(const char* path, uint16_t* dest, int dw, int dh) {
     bool ok = false;
     if (!strcasecmp(ext, ".bmp")) ok = load_bmp(f, dest, dw, dh);
     else if (!strcasecmp(ext, ".tga")) ok = load_tga(f, dest, dw, dh);
-    else if (!strcasecmp(ext, ".hdr")) ok = load_hdr(f, dest, dw, dh);
-    else if (!strcasecmp(ext, ".ico")) { fclose(f); return load_ico(path, dest, dw, dh); }
-    else if (!strcasecmp(ext, ".tif") || !strcasecmp(ext, ".tiff") ||
+    else if (!strcasecmp(ext, ".hdr") || !strcasecmp(ext, ".ico") ||
+             !strcasecmp(ext, ".tif") || !strcasecmp(ext, ".tiff") ||
              !strcasecmp(ext, ".psd") || !strcasecmp(ext, ".avif") ||
              !strcasecmp(ext, ".heic")) {
-        ESP_LOGW(TAG, "decoder for %s is a stub (full codec too heavy for ESP32-S3)", ext);
+        ESP_LOGW(TAG, "incompatible with this hardware");
         ok = false;
     } else {
         ESP_LOGW(TAG, "no decoder for %s", ext);
