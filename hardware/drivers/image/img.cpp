@@ -1,0 +1,125 @@
+#include "img.h"
+#include "hardware/drivers/sd_card/d_sdc.h"
+#include "JPEGDEC.h"
+#include "esp_log.h"
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <strings.h>
+
+/*
+ * Scale is nearest neighbor. One sample per dest pixel.
+ * No intermediate full-size buffer for BMP and TGA.
+ * JPEG uses jpegdec's own half/quarter/eighth, then the same scale.
+ */
+static const char* TAG = "img";
+
+static uint16_t rgb565(uint8_t r, uint8_t g, uint8_t b) {
+    return (uint16_t)(((r & 0xF8) << 8) | ((g & 0xFC) << 3) | (b >> 3));
+}
+
+static bool load_bmp(FILE* f, uint16_t* dest, int dw, int dh) {
+    uint8_t hdr[54];
+    if (fread(hdr, 1, 54, f) != 54) return false;
+    if (hdr[0] != 'B' || hdr[1] != 'M') return false;
+    int w = hdr[18] | (hdr[19] << 8) | (hdr[20] << 16) | (hdr[21] << 24);
+    int h = hdr[22] | (hdr[23] << 8) | (hdr[24] << 16) | (hdr[25] << 24);
+    int bpp = hdr[28] | (hdr[29] << 8);
+    int off = hdr[10] | (hdr[11] << 8) | (hdr[12] << 16) | (hdr[13] << 24);
+    if (w <= 0 || h == 0 || (bpp != 24 && bpp != 32)) return false;
+    int bottom_up = h > 0;
+    if (h < 0) h = -h;
+    int row = ((w * (bpp / 8)) + 3) & ~3;
+    uint8_t* line = (uint8_t*)malloc(row);
+    if (!line) return false;
+    for (int dy = 0; dy < dh; ++dy) {
+        int sy = (dy * h) / dh;
+        int src_row = bottom_up ? (h - 1 - sy) : sy;
+        fseek(f, off + src_row * row, SEEK_SET);
+        if (fread(line, 1, row, f) != (size_t)row) { free(line); return false; }
+        for (int dx = 0; dx < dw; ++dx) {
+            int sx = (dx * w) / dw;
+            uint8_t* p = line + sx * (bpp / 8);
+            dest[dy * dw + dx] = rgb565(p[2], p[1], p[0]);
+        }
+    }
+    free(line);
+    return true;
+}
+
+static bool load_tga(FILE* f, uint16_t* dest, int dw, int dh) {
+    uint8_t hdr[18];
+    if (fread(hdr, 1, 18, f) != 18) return false;
+    if (hdr[2] != 2) return false;
+    int w = hdr[12] | (hdr[13] << 8);
+    int h = hdr[14] | (hdr[15] << 8);
+    int bpp = hdr[16];
+    if (w <= 0 || h <= 0 || (bpp != 24 && bpp != 32)) return false;
+    int px = bpp / 8;
+    uint8_t* row = (uint8_t*)malloc(w * px);
+    if (!row) return false;
+    for (int dy = 0; dy < dh; ++dy) {
+        int sy = (dy * h) / dh;
+        fseek(f, 18 + sy * w * px, SEEK_SET);
+        if (fread(row, 1, w * px, f) != (size_t)(w * px)) { free(row); return false; }
+        for (int dx = 0; dx < dw; ++dx) {
+            int sx = (dx * w) / dw;
+            uint8_t* p = row + sx * px;
+            dest[dy * dw + dx] = rgb565(p[2], p[1], p[0]);
+        }
+    }
+    free(row);
+    return true;
+}
+
+struct JpegSink { uint16_t* dest; int dw, dh, sw, sh; };
+
+static int jpeg_draw(JPEGDRAW* d) {
+    JpegSink* s = (JpegSink*)d->pUser;
+    if (!s) return 0;
+    for (int row = 0; row < d->iHeight; ++row) {
+        int dy = ((d->y + row) * s->dh) / s->sh;
+        if (dy < 0 || dy >= s->dh) continue;
+        for (int col = 0; col < d->iWidth; ++col) {
+            int dx = ((d->x + col) * s->dw) / s->sw;
+            if (dx < 0 || dx >= s->dw) continue;
+            s->dest[dy * s->dw + dx] = d->pPixels[row * d->iWidth + col];
+        }
+    }
+    return 1;
+}
+
+static bool load_jpeg(const char* path, uint16_t* dest, int dw, int dh) {
+    static JPEGDEC jpeg;
+    if (!jpeg.open((char*)path, jpeg_draw)) return false;
+    JpegSink sink = { dest, dw, dh, jpeg.getWidth(), jpeg.getHeight() };
+    jpeg.setUserPointer(&sink);
+    jpeg.setPixelType(RGB565_LITTLE_ENDIAN);
+    int opt = 0;
+    if (sink.sw > dw * 4 || sink.sh > dh * 4) opt = JPEG_SCALE_EIGHTH;
+    else if (sink.sw > dw * 2 || sink.sh > dh * 2) opt = JPEG_SCALE_QUARTER;
+    else if (sink.sw > dw || sink.sh > dh) opt = JPEG_SCALE_HALF;
+    if (opt) { sink.sw >>= (opt == JPEG_SCALE_HALF ? 1 : opt == JPEG_SCALE_QUARTER ? 2 : 3);
+               sink.sh >>= (opt == JPEG_SCALE_HALF ? 1 : opt == JPEG_SCALE_QUARTER ? 2 : 3); }
+    bool ok = jpeg.decode(0, 0, opt) != 0;
+    jpeg.close();
+    return ok;
+}
+
+bool img_load(const char* path, uint16_t* dest, int dw, int dh) {
+    if (!path || !dest || dw <= 0 || dh <= 0) return false;
+    OFV_Mode mode = OFV_GetModeFromPath(path);
+    if (mode != OFV_IMG) return false;
+    const char* ext = OFV_GetExtension(path);
+    if (!ext) return false;
+    if (!strcasecmp(ext, ".jpg") || !strcasecmp(ext, ".jpeg"))
+        return load_jpeg(path, dest, dw, dh);
+    FILE* f = fopen(path, "rb");
+    if (!f) return false;
+    bool ok = false;
+    if (!strcasecmp(ext, ".bmp")) ok = load_bmp(f, dest, dw, dh);
+    else if (!strcasecmp(ext, ".tga")) ok = load_tga(f, dest, dw, dh);
+    else ESP_LOGW(TAG, "no decoder for %s", ext);
+    fclose(f);
+    return ok;
+}

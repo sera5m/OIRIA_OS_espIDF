@@ -46,6 +46,7 @@ idf_component_register(
         "../hardware/drivers/lcd/fonts/font_basic_types.c"
         "../hardware/drivers/abstraction_layers/al_scr.c"
         "../hardware/drivers/lcd/st7789v2/lcDriver.c"
+        "../hardware/drivers/image/img.cpp"
         "../hardware/drivers/lcd/st7789v2/lcd_color.c"
         "../os_code/core/window_env/ui/ui_font.c"
         "../os_code/core/window_env/ui/ui_widgets.cpp"

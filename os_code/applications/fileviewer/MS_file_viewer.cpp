@@ -21,11 +21,7 @@ extern "C" esp_err_t __attribute__((weak)) sd_remount(void) {
     return ESP_ERR_NOT_SUPPORTED;
 }
 
-extern "C" bool jpeg_decode_file(const char* path, uint16_t* fb, int fb_w, int fb_h) __attribute__((weak));
-extern "C" bool webp_decode_file(const char* path, uint16_t* fb, int fb_w, int fb_h) __attribute__((weak));
-extern "C" bool msvg_decode_file(const char* path, uint16_t* fb, int fb_w, int fb_h) __attribute__((weak));
-extern "C" bool svg_decode_file(const char* path, uint16_t* fb, int fb_w, int fb_h) __attribute__((weak));
-extern "C" bool bmp_decode_file(const char* path, uint16_t* fb, int fb_w, int fb_h) __attribute__((weak));
+#include "hardware/drivers/image/img.h"
 
 static const char* TAG = "File_Viewer_App";
 
@@ -428,16 +424,7 @@ bool File_Viewer_App::show_image(const std::string& path) {
     const char* ext = OFV_GetExtension(path.c_str());
     fb_clear(0x0000);
     bool ok = false;
-    if (strcasecmp(ext, ".bmp") == 0 && bmp_decode_file)
-        ok = bmp_decode_file(path.c_str(), framebuffer, SCREEN_W, SCREEN_H);
-    else if ((strcasecmp(ext, ".jpg") == 0 || strcasecmp(ext, ".jpeg") == 0) && jpeg_decode_file)
-        ok = jpeg_decode_file(path.c_str(), framebuffer, SCREEN_W, SCREEN_H);
-    else if (strcasecmp(ext, ".webp") == 0 && webp_decode_file)
-        ok = webp_decode_file(path.c_str(), framebuffer, SCREEN_W, SCREEN_H);
-    else if (strcasecmp(ext, ".msvg") == 0 && msvg_decode_file)
-        ok = msvg_decode_file(path.c_str(), framebuffer, SCREEN_W, SCREEN_H);
-    else if (strcasecmp(ext, ".svg") == 0 && svg_decode_file)
-        ok = svg_decode_file(path.c_str(), framebuffer, SCREEN_W, SCREEN_H);
+    ok = img_load(path.c_str(), framebuffer, SCREEN_W, SCREEN_H);
     if (!ok) {
         std::string msg = "<|size=1|><|color=0xF800|>Image decode unavailable<|n|>";
         append_safe(msg, path);
