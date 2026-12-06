@@ -193,6 +193,8 @@ idf_component_register(
         "../os_code/core/notification_sys"
         "../Fboot"
         "../third_party/lwext4/include"
+        "../third_party/simplewebp"
+        "../third_party/nanosvg/src"
         "../sss"
     PRIV_REQUIRES
         nvs_flash
