@@ -47,6 +47,8 @@ idf_component_register(
         "../hardware/drivers/abstraction_layers/al_scr.c"
         "../hardware/drivers/lcd/st7789v2/lcDriver.c"
         "../hardware/drivers/image/img.cpp"
+        "../third_party/PNGdec/src/PNGdec.cpp"
+        "../third_party/AnimatedGIF/src/AnimatedGIF.cpp"
         "../hardware/drivers/lcd/st7789v2/lcd_color.c"
         "../os_code/core/window_env/ui/ui_font.c"
         "../os_code/core/window_env/ui/ui_widgets.cpp"

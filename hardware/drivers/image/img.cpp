@@ -1,6 +1,8 @@
 #include "img.h"
 #include "hardware/drivers/sd_card/d_sdc.h"
 #include "JPEGDEC.h"
+#include "PNGdec.h"
+#include "AnimatedGIF.h"
 #include "esp_log.h"
 #include <stdio.h>
 #include <stdlib.h>
@@ -106,6 +108,51 @@ static bool load_jpeg(const char* path, uint16_t* dest, int dw, int dh) {
     return ok;
 }
 
+
+struct PngSink { uint16_t* dest; int dw, dh, sw, sh; };
+static int png_draw(PNGDRAW* d) {
+    PngSink* s = (PngSink*)d->pUser;
+    int dy = (d->y * s->dh) / s->sh;
+    if (dy < 0 || dy >= s->dh) return 1;
+    for (int x = 0; x < d->iWidth; ++x) {
+        int dx = (x * s->dw) / s->sw;
+        if (dx < 0 || dx >= s->dw) continue;
+        uint16_t c = d->pFastPalette ? d->pFastPalette[d->pPixels[x]] : 0;
+        s->dest[dy * s->dw + dx] = c;
+    }
+    return 1;
+}
+static bool load_png(const char* path, uint16_t* dest, int dw, int dh) {
+    static PNG png;
+    if (png.open(path, png_draw) != PNG_SUCCESS) return false;
+    PngSink s = { dest, dw, dh, png.getWidth(), png.getHeight() };
+    bool ok = png.decode(&s, 0) == PNG_SUCCESS;
+    png.close();
+    return ok;
+}
+
+struct GifSink { uint16_t* dest; int dw, dh, sw, sh; };
+static void gif_draw(GIFDRAW* d) {
+    GifSink* s = (GifSink*)d->pUser;
+    int dy = ((d->iY + d->y) * s->dh) / s->sh;
+    if (dy < 0 || dy >= s->dh) return;
+    for (int x = 0; x < d->iWidth; ++x) {
+        if (d->ucHasTransparency && d->pPixels[x] == d->ucTransparent) continue;
+        int dx = ((d->iX + x) * s->dw) / s->sw;
+        if (dx < 0 || dx >= s->dw) continue;
+        s->dest[dy * s->dw + dx] = d->pPalette[d->pPixels[x]];
+    }
+}
+static bool load_gif(const char* path, uint16_t* dest, int dw, int dh) {
+    static GIFIMAGE gif;
+    if (!GIF_openFile(&gif, path, gif_draw)) return false;
+    GifSink s = { dest, dw, dh, gif.iWidth, gif.iHeight };
+    int delay = 0;
+    GIF_playFrame(&gif, &delay, &s);
+    gif.close();
+    return true;
+}
+
 bool img_load(const char* path, uint16_t* dest, int dw, int dh) {
     if (!path || !dest || dw <= 0 || dh <= 0) return false;
     OFV_Mode mode = OFV_GetModeFromPath(path);
@@ -114,6 +161,8 @@ bool img_load(const char* path, uint16_t* dest, int dw, int dh) {
     if (!ext) return false;
     if (!strcasecmp(ext, ".jpg") || !strcasecmp(ext, ".jpeg"))
         return load_jpeg(path, dest, dw, dh);
+    if (!strcasecmp(ext, ".png")) return load_png(path, dest, dw, dh);
+    if (!strcasecmp(ext, ".gif")) return load_gif(path, dest, dw, dh);
     FILE* f = fopen(path, "rb");
     if (!f) return false;
     bool ok = false;
