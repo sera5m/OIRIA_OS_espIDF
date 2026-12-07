@@ -143,7 +143,7 @@ void BrowserApp::on_start() {
     win = std::make_shared<Window>(
         WindowCfg{
             .Posx = 0, .Posy = 0,
-            .Layer = 0, .renderPriority = 0,
+            .Layer = APP_LAYER_MIN, .renderPriority = 0,
             .win_width  = 280,
             .win_height = 240,
             .win_rotation = 1,
@@ -164,8 +164,9 @@ void BrowserApp::on_start() {
 
     WindowManager::getInstance().registerWindow(win);
     bind_main_window(win);
+    // make_window_fullscreen() hides the toolbar and restore_from_fullscreen()
+    // brings it back, so there is no SetToolbarActive(false) call here.
     WindowManager::getInstance().make_window_fullscreen(win);
-    WindowManager::getInstance().SetToolbarActive(false);
 
     // Keep redrawing so the page does not vanish under other WM activity
     win->enable_refresh_override = true;

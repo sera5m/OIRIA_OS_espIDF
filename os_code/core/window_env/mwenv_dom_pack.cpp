@@ -17,7 +17,7 @@ int mwdom_pack_window(DomWriter* w, uint8_t index, const Window& win,
     h.index = index;
     h.flags = 0;
     if (win.Currentcfg.borderless) h.flags |= MWDOM_WIN_BORDERLESS;
-    if (win.IsWindowShown)         h.flags |= MWDOM_WIN_SHOWN;
+    if (win.is_shown())            h.flags |= MWDOM_WIN_SHOWN;
     h.rotation       = win.wi_sizing.rotation;
     h.text_size_mult = (uint8_t)win.win_internal_textsize_mult;
     h.x = (int16_t)win.wi_sizing.Xpos;

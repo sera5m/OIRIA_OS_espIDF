@@ -8,6 +8,8 @@ Original monolithic `MWenv.cpp` / `MWenv.hpp` split into three units:
 | **Canvas** | `Canvas.hpp` | `Canvas.cpp` | `CanvasCfg`, `Canvas` |
 | **Window / WindowManager** | `MWenv.hpp` | `MWenv.cpp` | rich-text tags, `WindowCfg`, `Window`, toolbar types, `WindowManager`, display-push task |
 
+`enums_window_env.h` (`WindowVisibility`) and `structs_window_env.h` (`BackgroundCfg`) are header-only and are included by `MWenv.hpp`. They need no CMake entry.
+
 `wenv_basicThemes.h` is unchanged and lives beside these files.
 
 ## Include order / dependencies

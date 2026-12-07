@@ -182,8 +182,18 @@ WINDOW(7)
        The focused app's window is raised to layer 255 and marked
        highlighted. The highlight is what gates the dashed focus border.
 
-       Fullscreen is a saved state: toolbar off, old clamp remembered,
-       one window stretched. restore_from_fullscreen() puts it back.
+       Visibility is separate from registration. A window is SHOWN,
+       HIDDEN (owner hid it) or SUSPENDED_BY_FULLSCREEN. Only
+       unregisterWindow() removes a window from the manager.
+
+       Fullscreen is a draw filter: toolbar hidden, old clamp and the
+       window's old layer, position, size and border remembered, one window
+       stretched. The other windows stay registered and are suspended, so
+       they are not drawn, updated or hit-tested. restore_from_fullscreen()
+       puts everything back and resumes only the suspended windows.
+
+       The background is a system surface below layer 1. It is not in the
+       window vector and is not hit-testable. set_background() sets it.
 
 WINDOWMGR(7)
        WindowManager is a singleton. getInstance() returns it.
@@ -192,7 +202,8 @@ WINDOWMGR(7)
        push task, not from the app. It:
 
            samples the focus epoch
-           prunes dead windows
+           prunes null entries
+           draws the background if it changed
            optionally repositions
            draws each window (WinDraw)
            draws the toolbar
