@@ -163,7 +163,7 @@ subfolder explanation and library:
 **Scratch and support**
 - `assets`: embedded bitmaps and icons
 - `code_stuff`: shared types and helpers (these are compiled in)
-  - `precomputed_math`: Q15 trig lookup tables, compiled in
+  - `precomputed_math`: Q15 trig lookup tables, and `gfx_raster_i16` (integer line/circle/arc/Bezier rasterizers, piecewise-linear curves, Bayer dither; for the background and the graphing calculator), compiled in
   - `signal_gen`: signal generator instructions and output backends, compiled in
   - `custom_vartypyes`: a broken angle-sensor sketch and an empty header
   - `power`: an unused sleep plan, `powermanager5000`, separate from the power driver

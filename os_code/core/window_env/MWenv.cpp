@@ -182,6 +182,7 @@ Window::Window(const WindowCfg& cfg, const std::string& initialContent)
 void Window::set_position(uint16_t x, uint16_t y, bool interpolate) {
     if (wi_sizing.Xpos == x && wi_sizing.Ypos == y) return;
     WindowManager::getInstance().invalidate_vis_cache();
+    const WenvRect old_rect = screen_rect();
     
     wi_sizing.Xpos = x;
     wi_sizing.Ypos = y;
@@ -192,9 +193,11 @@ void Window::set_position(uint16_t x, uint16_t y, bool interpolate) {
     dirty = true;
     ESP_LOGI(TAG, "Window moved to (%d, %d)", x, y);
     //gotta clear the screen now, it's ass and leaves shit left on the screen all fucking over
-    // The clear is now a background repaint plus a redraw of every window. A bare
-    // fb_clear(0x0000) here wiped the background and left the other windows blank.
-    WindowManager::getInstance().request_full_redraw();
+    // Only the exposed part (old rect minus new rect) gets the background
+    // again; the compositor then redraws every window that overlaps it.
+    // A bare fb_clear(0x0000) here wiped the background and left the other
+    // windows blank.
+    if (is_shown()) WindowManager::getInstance().invalidate_exposed(old_rect, screen_rect());
 }
 
 void Window::set_layer(uint8_t layer) {
@@ -216,12 +219,15 @@ void Window::claim_os_layer() {
 void Window::set_size(uint16_t width, uint16_t height) {
     if (wi_sizing.Width == width && wi_sizing.Height == height) return;
     WindowManager::getInstance().invalidate_vis_cache();
+    const WenvRect old_rect = screen_rect();
     
     wi_sizing.Width = width;
     wi_sizing.Height = height;
     
     calculateLogicalDimensions();
     dirty = true;
+    // A shrink exposes background; a grow exposes nothing (old minus new is empty).
+    if (is_shown()) WindowManager::getInstance().invalidate_exposed(old_rect, screen_rect());
     ESP_LOGI(TAG, "Window resized to %dx%d", width, height);
 }
 
@@ -271,6 +277,11 @@ void Window::get_physical_bounds(int& out_x, int& out_y, int& out_w, int& out_h)
     // Clamp to screen (same as WinDraw)
     out_x = std::max(0, std::min(out_x, v_env.clamped_screen_dim_w - out_w));
     out_y = std::max(0, std::min(out_y, v_env.clamped_screen_dim_h - out_h));
+}
+WenvRect Window::screen_rect() {
+    int x = 0, y = 0, w = 0, h = 0;
+    get_physical_bounds(x, y, w, h);
+    return WenvRect{(int16_t)x, (int16_t)y, (int16_t)w, (int16_t)h};
 }
 // Helper function (add to MWenv.cpp or a utils header)
 [[maybe_unused]] static int16_t parse_int(const stdpsram::String& str, int base) {
@@ -534,7 +545,12 @@ void Window::hide() {
             /* From SUSPENDED the state becomes HIDDEN, so the fullscreen
                restore does not bring the window back. */
             set_visibility(WIN_VIS_HIDDEN);
-            WindowManager::getInstance().request_full_redraw();   // clear the pixels it left
+            {
+                // Clear the pixels it left: background over its rect, then
+                // the windows under it redraw.
+                const WenvRect r = screen_rect();
+                WindowManager::getInstance().invalidate_background_rect(r.x, r.y, r.w, r.h);
+            }
             break;
         case WIN_VIS_HIDDEN:
             break;
@@ -1147,8 +1163,11 @@ bool WindowManager::unregisterWindow(std::shared_ptr<Window> window) {
     if (fs_state.fullscreen_win == window) {
         ESP_LOGW(TAG, "unregisterWindow: '%s' is the fullscreen window, ending fullscreen",
                  window->Currentcfg.name);
-        restore_from_fullscreen();
+        restore_from_fullscreen();   // also repaints the whole screen
     }
+    // Read before the erase: a window that was on screen leaves its rect exposed.
+    const bool was_drawn = is_drawable(window);
+    const WenvRect old_rect = window->screen_rect();
     
     // Remove from vector. This is the only place a live window leaves the list.
     windows.erase(std::find(windows.begin(), windows.end(), window));
@@ -1157,9 +1176,8 @@ bool WindowManager::unregisterWindow(std::shared_ptr<Window> window) {
     ESP_LOGI(TAG, "Window '%s' unregistered, remaining windows: %d", 
              window->Currentcfg.name, (int)windows.size());
     
-    // Force a full screen redraw since a window was removed:
-    // background first, then every remaining window.
-    request_full_redraw();
+    // Background over the rect it covered, then the windows under it redraw.
+    if (was_drawn) invalidate_background_rect(old_rect.x, old_rect.y, old_rect.w, old_rect.h);
     
     return true;
 }
@@ -1181,6 +1199,7 @@ bool WindowManager::PruneDeadWindows() {
 
 void WindowManager::ClampWinToArea(s_bounds_16u bounds, std::shared_ptr<Window> target) {
     if (!target) return;
+    const WenvRect old_rect = target->screen_rect();
 
     // Simple clamping
     if (target->wi_sizing.Xpos < bounds.x) target->wi_sizing.Xpos = bounds.x;
@@ -1193,6 +1212,11 @@ void WindowManager::ClampWinToArea(s_bounds_16u bounds, std::shared_ptr<Window> 
     }
 
     target->dirty = true;
+    if (is_drawable(target)) {
+        target->calculateLogicalDimensions();
+        invalidate_vis_cache();
+        invalidate_exposed(old_rect, target->screen_rect());
+    }
 }
 
 
@@ -1271,6 +1295,11 @@ void WindowManager::SetToolbarActive(bool on) {
         addToolbarIco(ico_bat);
     }
     // Hidden, not unregistered: the toolbar window stays in `windows`.
+    // Hiding it exposes its rect, so the background is repainted there.
+    if (!on && toolbar_win_ && toolbar_win_->is_shown()) {
+        const WenvRect r = toolbar_win_->screen_rect();
+        invalidate_background_rect(r.x, r.y, r.w, r.h);
+    }
     if (toolbar_win_) toolbar_win_->set_visibility(on ? WIN_VIS_SHOWN : WIN_VIS_HIDDEN);
     tb_dirty = true;
     windows_repositioned = false;  // Need to reposition windows again
@@ -1433,6 +1462,8 @@ void WindowManager::RepositionAllWindows() {
         
         int physX, physY, physW, physH;
         win->get_physical_bounds(physX, physY, physW, physH);
+        const uint16_t old_xpos = win->wi_sizing.Xpos;
+        const uint16_t old_ypos = win->wi_sizing.Ypos;
         
         switch (m_toolbarConfig.tb_rot) {
             case 0: { // top toolbar
@@ -1506,6 +1537,18 @@ void WindowManager::RepositionAllWindows() {
                 }
                 break;
             }
+            default:
+                ESP_LOGE(TAG, "RepositionAllWindows: invalid toolbar rotation %d", (int)m_toolbarConfig.tb_rot);
+                break;
+        }
+        // Positions above are written directly, not through set_position(),
+        // so the exposed background is reported here.
+        if (win->wi_sizing.Xpos != old_xpos || win->wi_sizing.Ypos != old_ypos) {
+            invalidate_vis_cache();
+            if (is_drawable(win)) {
+                invalidate_exposed(WenvRect{(int16_t)physX, (int16_t)physY, (int16_t)physW, (int16_t)physH},
+                                   win->screen_rect());
+            }
         }
     }
     
@@ -1515,6 +1558,7 @@ void WindowManager::RepositionAllWindows() {
         tb_dirty = true;
         ESP_LOGI(TAG, "Toolbar repositioning completed");
         // fb_clear(0x0000); //change to background color fixit
+        // (done: each moved window reports its exposed rect in the loop above)
     }
 }
 
@@ -1735,69 +1779,105 @@ void WindowManager::SortWindowsByLayer() {
 }
 
 // ====================== BACKGROUND SURFACE ======================
+/* Hand-off: set_background()/set_theme() run on any task and only write
+   bg_req_ under its spinlock. apply_pending_background() runs on the
+   compositor task at the start of UpdateAll() and is the only code that
+   touches bg_ (the renderer). Damage goes through bg_damage_. */
 
 esp_err_t WindowManager::set_background(const BackgroundCfg& cfg) {
-    if (cfg.pattern == BgFillType::Transparent || cfg.pattern >= BgFillType::count) {
-        ESP_LOGE(TAG, "set_background: pattern %d is not drawable as a background", (int)cfg.pattern);
-        return ESP_ERR_INVALID_ARG;
+    const esp_err_t err = WenvBackground::validate(cfg);
+    if (err != ESP_OK) {
+        ESP_LOGE(TAG, "set_background: config rejected");
+        return err;
     }
-    // Written here, applied by the compositor task in UpdateAll(). The flag is
-    // set after the config, and the compositor clears it before it reads.
-    bg_pending_cfg_ = cfg;
-    bg_pending_.store(true, std::memory_order_release);
+    taskENTER_CRITICAL(&bg_req_.mux);
+    bg_req_.cfg = cfg;
+    bg_req_.cfg_pending = true;
+    taskEXIT_CRITICAL(&bg_req_.mux);
     return ESP_OK;
 }
 
-void WindowManager::apply_pending_background() {
-    if (!bg_pending_.exchange(false, std::memory_order_acq_rel)) return;
-    const BackgroundCfg c = bg_pending_cfg_;
-
-    if (c.pattern == BgFillType::Solid) {
-        background_.tile.reset();   // Solid needs no tile; free the PSRAM
-    } else {
-        if (!background_.tile) {
-            background_.tile = std::make_shared<PsramBackgroundTile>(WENV_BG_TILE_SIZE, WENV_BG_TILE_SIZE);
-        }
-        if (background_.tile->allocated) {
-            background_.tile->pbt_cfg.fill_type = c.pattern;
-            // The tile is blitted into the framebuffer as raw words, so it
-            // holds panel-order colors. fb_clear() swaps by itself.
-            background_.tile->generate_pattern(c.pattern, lcd_color(c.primary), lcd_color(c.secondary));
-        } else {
-            ESP_LOGW(TAG, "background tile allocation failed, drawing solid primary color");
-        }
-    }
-    background_.cfg = c;
-    background_.dirty = true;
-    ESP_LOGI(TAG, "Background set: pattern %d, primary=0x%04X, secondary=0x%04X",
-             (int)c.pattern, c.primary, c.secondary);
+BackgroundCfg WindowManager::get_background() const {
+    taskENTER_CRITICAL(&bg_req_.mux);
+    const BackgroundCfg c = bg_req_.cfg;
+    taskEXIT_CRITICAL(&bg_req_.mux);
+    return c;
 }
 
-void WindowManager::draw_background() {
-    const BackgroundCfg& c = background_.cfg;
-    // Fill with the primary color first. For Solid this is the whole job. For
-    // patterns it also tells the driver that the whole frame changed.
-    fb_clear(c.primary);
+esp_err_t WindowManager::set_theme(const ui_style_t& theme) {
+    taskENTER_CRITICAL(&bg_req_.mux);
+    bg_req_.theme = theme;
+    bg_req_.theme_pending = true;
+    taskEXIT_CRITICAL(&bg_req_.mux);
+    return ESP_OK;
+}
 
-    if (c.pattern != BgFillType::Solid && background_.tile && background_.tile->allocated) {
-        const uint16_t W  = v_env.screen_dim_w;
-        const uint16_t H  = v_env.screen_dim_h;
-        const uint16_t TW = background_.tile->pbt_cfg.tileSize_x;
-        const uint16_t TH = background_.tile->pbt_cfg.tileSize_y;
-        // (W/TW)*(H/TH) blits, about 72 on a 240x280 screen. Runs only when the
-        // background changed, not every frame.
-        for (uint16_t ty = 0; ty < H; ty += TH) {
-            for (uint16_t tx = 0; tx < W; tx += TW) {
-                blit_tile_clipped(tx, ty, 0, 0, W, H,
-                                  framebuffer, background_.tile->pseudoframebuffer, TW, TH);
-            }
+ui_style_t WindowManager::get_theme() const {
+    taskENTER_CRITICAL(&bg_req_.mux);
+    const ui_style_t t = bg_req_.theme;
+    taskEXIT_CRITICAL(&bg_req_.mux);
+    return t;
+}
+
+void WindowManager::apply_pending_background() {
+    // Copy out under the lock, do the slow work (tile bake, field grid,
+    // expf at the zone corners) outside it.
+    taskENTER_CRITICAL(&bg_req_.mux);
+    const bool cfg_pending   = bg_req_.cfg_pending;
+    const bool theme_pending = bg_req_.theme_pending;
+    bg_req_.cfg_pending   = false;
+    bg_req_.theme_pending = false;
+    taskEXIT_CRITICAL(&bg_req_.mux);
+    if (!cfg_pending && !theme_pending) return;
+
+    // BackgroundCfg is about 700 bytes; keep it off the compositor stack.
+    static BackgroundCfg cfg;
+    taskENTER_CRITICAL(&bg_req_.mux);
+    cfg = bg_req_.cfg;
+    const ui_style_t theme = bg_req_.theme;
+    taskEXIT_CRITICAL(&bg_req_.mux);
+
+    // A new config already resolves the theme, so it wins over a theme-only change.
+    const esp_err_t err = cfg_pending ? bg_.apply(cfg, theme) : bg_.set_theme(theme);
+    if (err != ESP_OK) {
+        ESP_LOGW(TAG, "background %s: %s; drawing what could be set up",
+                 cfg_pending ? "apply" : "theme", esp_err_to_name(err));
+    }
+    request_full_redraw();
+}
+
+bool WindowManager::paint_background_damage(bool covered) {
+    bg_damage_.begin_frame();   // end_frame() is called at the end of UpdateAll()
+    if (covered || bg_damage_.empty()) return false;
+    if (bg_damage_.full()) {
+        bg_.draw_rect(wenv_rect_screen());
+    } else {
+        // At most WENV_BG_DAMAGE_MAX * WENV_FB_BUFFER_AGE rects.
+        for (uint8_t i = 0; i < bg_damage_.count(); ++i) {
+            bg_.draw_rect(bg_damage_.rect(i));
         }
     }
-    background_.dirty = false;
+    // Aging happens after the window loop reads touches(); see UpdateAll().
+    return true;
+}
+
+esp_err_t WindowManager::draw_background_rect(int16_t x, int16_t y, int16_t w, int16_t h,
+                                              const BgPalette* palette_override) {
+    return bg_.draw_rect(WenvRect{x, y, w, h}, palette_override);
+}
+
+void WindowManager::invalidate_background_rect(int16_t x, int16_t y, int16_t w, int16_t h) {
+    bg_damage_.add(WenvRect{x, y, w, h});
+}
+
+void WindowManager::invalidate_exposed(const WenvRect& old_rect, const WenvRect& new_rect) {
+    WenvRect parts[4];
+    const uint8_t n = wenv_rect_subtract(old_rect, new_rect, parts);
+    for (uint8_t i = 0; i < n; ++i) bg_damage_.add(parts[i]);
 }
 
 void WindowManager::request_full_redraw() {
-    background_.dirty = true;
+    bg_damage_.add_full();
     for (auto& w : windows) {
         if (w) w->dirty = true;
     }
@@ -1909,18 +1989,13 @@ void WindowManager::UpdateAll(bool force, bool ToolbarUpdate, bool repositionWin
         });
     rebuild_vis_cache();
 
-    // Background surface: first in the frame. When it repaints it covers the
-    // windows, so every window that takes part in this frame redraws after it.
-    // An opaque fullscreen window covers the whole screen, so the background
-    // is skipped and stays marked dirty until fullscreen ends.
+    // Background surface: first in the frame, and only where pixels were
+    // exposed (bg_damage_). Windows that overlap a painted rect redraw in the
+    // loop below. An opaque fullscreen window covers the whole screen, so the
+    // background is skipped; full damage stays pending until fullscreen ends.
     apply_pending_background();
-    if (background_.dirty && !fullscreen_hides_background()) {
-        draw_background();
-        for (auto& win : windows) {
-            if (is_drawable(win)) win->dirty = true;
-        }
-        did_any_drawing = true;
-    }
+    const bool bg_covered = fullscreen_hides_background();
+    if (paint_background_damage(bg_covered)) did_any_drawing = true;
 
     // Draw toolbar BEHIND windows
     if (!draw_toolbar_ontop && ToolbarUpdate && m_toolbarConfig.showToolbar) {
@@ -1929,12 +2004,23 @@ void WindowManager::UpdateAll(bool force, bool ToolbarUpdate, bool repositionWin
         did_any_drawing = true;
     }
 
-    // Draw windows
+    // Draw windows, bottom to top. A window redraws when the background was
+    // painted under it, or when a window below it redrew over part of it
+    // (`redrawn` is the bounding box of everything drawn so far this frame,
+    // a conservative O(1) test per window instead of a pairwise O(n^2) one).
     int window_count = 0;
+    WenvRect redrawn;
     for (auto& win : windows) {
         if (!is_drawable(win)) continue;   // fullscreen filter + visibility: not drawn, not updated
 
         if (force) win->enable_refresh_override = true;
+
+        const WenvRect wr = win->screen_rect();
+        if (!bg_covered && bg_damage_.touches(wr)) win->dirty = true;
+        if (wenv_rect_overlaps(redrawn, wr))       win->dirty = true;
+        const bool will_draw = !win->drawing_halted &&
+                               (win->dirty || win->window_highlighted || win->enable_refresh_override);
+        if (will_draw) redrawn = wenv_rect_union(redrawn, wr);
 
         esp_task_wdt_reset();
         win->WinDraw();
@@ -1967,6 +2053,9 @@ void WindowManager::UpdateAll(bool force, bool ToolbarUpdate, bool repositionWin
     }
 
     tb_dirty = false;   // reset toolbar dirty flag
+    // Age the damage after the window loop has read it. Rects drawn this
+    // frame are painted again next frame, into the other framebuffer.
+    bg_damage_.end_frame(!bg_covered);
     appManager::instance().end_focus_frame(focus_epoch);
 }
 

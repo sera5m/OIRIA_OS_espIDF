@@ -1,5 +1,6 @@
 #pragma once
 #include <stdint.h>
+#include "ui_style_role.h"
 
 // Small style set. Real uint16_t, host order. The driver swaps on write.
 // Enough for a watch: background, text, accent, border, highlight, padding.
@@ -34,4 +35,20 @@ static inline ui_style_t ui_style_focus(const ui_style_t* base)
     s.border = base->highlight;
     s.bg     = 0x1082;      // slightly lifted
     return s;
+}
+
+// Color of one role in a style. An unknown role returns bg, so a bad config
+// draws in the background color instead of a random one; the caller is
+// expected to validate roles first (role < UI_ROLE_COUNT).
+static inline uint16_t ui_style_role_color(const ui_style_t* s, ui_style_role_t role)
+{
+    switch (role) {
+        case UI_ROLE_BG:        return s->bg;
+        case UI_ROLE_FG:        return s->fg;
+        case UI_ROLE_ACCENT:    return s->accent;
+        case UI_ROLE_BORDER:    return s->border;
+        case UI_ROLE_HIGHLIGHT: return s->highlight;
+        case UI_ROLE_COUNT:
+        default:                return s->bg;
+    }
 }
