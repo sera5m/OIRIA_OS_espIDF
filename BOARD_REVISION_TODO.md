@@ -22,6 +22,8 @@ Unused expander pins for new signals: TCA9539 `IO1_3`–`IO1_7`. Unused ESP32 pi
 
 - [ ] **No board-level LiPo protection.** There is no DW01/FS8205 (or equivalent) in the schematic or BOM. J9 goes straight to TP4056 `BAT` and U13 `VIN`. Use a protected cell, or add a protection IC, so a dead pack cannot over-discharge.
 
+- [ ] **Expansion port J8 must be on its own I2C bus.** J8 pins 3/4 currently share the internal `I2C_SDA`/`I2C_SCL` nets with the touch connector (J5), RTC, sensors, and the TCA9539. Route J8 SDA/SCL to separate GPIOs driven by the ESP32-S3's second I2C controller (`i2c_2`), each with its own pull-ups, so an external breakout can't collide with onboard addresses or hang the internal bus by holding SDA low.
+
 ## Should
 
 - [ ] **Move signals off ESP32-S3 strapping pins.** These can disturb boot or JTAG if they are not in the expected state at reset:
