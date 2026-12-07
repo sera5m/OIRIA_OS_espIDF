@@ -116,12 +116,14 @@ void app_launcher_menu::on_start()
 {
     ESP_LOGI(TAG, "app_launcher_menu started");
 
-    WindowManager::getInstance().SetToolbarActive(false);
+    // The toolbar is hidden by make_window_fullscreen() below and comes back in
+    // restore_from_fullscreen(). Do not hide it here first: the window manager
+    // would save "toolbar off" as the state to restore.
 
     WindowCfg cfg{
         .Posx = 0,
         .Posy = 0,
-        .Layer = 0,
+        .Layer = APP_LAYER_MIN,
         .renderPriority = 0,
         .win_width  = static_cast<uint16_t>((v_env.screen_dim_w - 4)),
         .win_height = static_cast<uint16_t>((v_env.screen_dim_h - 4)),

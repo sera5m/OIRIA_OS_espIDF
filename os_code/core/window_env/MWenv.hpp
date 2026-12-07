@@ -11,6 +11,7 @@
 #include <atomic>
 #include <string_view>
 
+#include "esp_err.h"
 #include "esp_timer.h"
 #include "esp_log.h"
 #include "esp_heap_caps.h"
@@ -34,6 +35,8 @@
 
 #include "PsramBackgroundTile.hpp"
 #include "Canvas.hpp"
+#include "enums_window_env.h"
+#include "structs_window_env.h"
 
 // ---------------------------------------------------------------------------
 // Globals shared with the display-push task
@@ -142,13 +145,27 @@ enum WindowOptionBits : uint16_t {
 };
 
 // ---------------------------------------------------------------------------
+// Layers
+// ---------------------------------------------------------------------------
+
+// One standard: higher layer draws later and sits on top.
+// 255 is reserved for the OS itself. Apps cannot claim it.
+constexpr uint8_t OS_LAYER = 255;
+constexpr uint8_t FULLSCREEN_LAYER = 254;
+/* Layer 0 belongs to the system background surface (WindowManager::set_background).
+   The surface is not in the window list, so nothing sorts against it. Windows
+   that ask for layer 0 are moved to APP_LAYER_MIN by registerWindow(). */
+constexpr uint8_t BACKGROUND_LAYER = 0;
+constexpr uint8_t APP_LAYER_MIN    = BACKGROUND_LAYER + 1;
+
+// ---------------------------------------------------------------------------
 // Window configuration
 // ---------------------------------------------------------------------------
 
 struct WindowCfg {
     uint16_t Posx = 0;
     uint16_t Posy = 0;
-    uint16_t Layer = 0;
+    uint16_t Layer = APP_LAYER_MIN;   // 0 is the background surface; see BACKGROUND_LAYER
     uint16_t renderPriority = 0;
     uint16_t win_width  = 64;
     uint16_t win_height = 64;
@@ -190,6 +207,7 @@ struct Win_MousePos {
 };
 
 // Helpers declared here, defined in MWenv.cpp
+const char* win_visibility_name(WindowVisibility v);   // logs and returns "invalid" for an unknown state
 int      safe_parse_int(std::string_view str, int default_val = 0);
 uint16_t safe_parse_color(std::string_view str, uint16_t default_val = 0xFFFF);
 
@@ -200,18 +218,24 @@ void clearScreenEveryXCalls(uint16_t x);
 // Window
 // ---------------------------------------------------------------------------
 
-// One standard: higher layer draws later and sits on top.
-// 255 is reserved for the OS itself. Apps cannot claim it.
-constexpr uint8_t OS_LAYER = 255;
-constexpr uint8_t FULLSCREEN_LAYER = 254;
-
 class Window : public std::enable_shared_from_this<Window> {
 public:
     bool content_dirty = true;
     SemaphoreHandle_t text_mtx = nullptr;
 
+    /* HaltDrawing/ResumeDrawing: window-level freeze. A halted window stays
+       visible and hit-testable, but WinDraw() returns early, so its last
+       frame stays on screen. They are not used to hide a window. Hiding and
+       the fullscreen suspend use the visibility state below. */
     void HaltDrawing();
     void ResumeDrawing();
+
+    /* Visibility. See WindowVisibility in enums_window_env.h for the states.
+       hide()/show() are for the window's owner. They do not unregister. */
+    void hide();
+    void show();
+    WindowVisibility get_visibility() const { return visibility_.load(std::memory_order_acquire); }
+    bool is_shown() const { return get_visibility() == WIN_VIS_SHOWN; }
 
     void set_position(uint16_t x, uint16_t y, bool interpolate = false);
     void set_layer(uint8_t layer);
@@ -274,7 +298,6 @@ public:
     uint16_t win_internal_optionsBitmask   = 0;
     float    UpdateTickRate = 0.5f;
 
-    bool     IsWindowShown = true;
     bool     dirty         = true;
     uint64_t lastUpdateTime = 0;
     uint16_t bgPrimaryColor   = 0;
@@ -293,6 +316,13 @@ public:
     ~Window();
 
 private:
+    friend class WindowManager;   /* sets WIN_VIS_SUSPENDED_BY_FULLSCREEN and the toolbar state */
+
+    /* Writes the state, drops the visible-region cache, and marks the window
+       dirty so it repaints when it comes back. Callers pick a legal transition. */
+    void set_visibility(WindowVisibility v);
+
+    std::atomic<WindowVisibility> visibility_{WIN_VIS_SHOWN};
     std::atomic<bool> drawing_halted{false};
     std::shared_ptr<Canvas> m_canvas;
     bool TenthTick = false;
@@ -404,9 +434,27 @@ public:
                    bool repositionWindows = true,
                    bool draw_toolbar_ontop = true);
 
+    /* Removes null entries only. Hidden and suspended windows are kept:
+       only unregisterWindow() removes a live window. */
     bool PruneDeadWindows();
+    /* Layer rule: a window at layer 0 (BACKGROUND_LAYER) is moved to
+       APP_LAYER_MIN and a warning is logged. Registering an already
+       registered window returns false. */
     bool registerWindow(std::shared_ptr<Window> window);
+    /* Removes the window from the list. If it is the fullscreen window,
+       fullscreen ends first. */
     bool unregisterWindow(std::shared_ptr<Window> window);
+
+    /* System background surface. Covers the whole screen, below all windows,
+       never in vis_cache, so window_at() returns nullptr over it.
+       Takes effect on the next UpdateAll() frame, where the compositor task
+       regenerates the tile and repaints. Call from one task at a time.
+       Returns ESP_ERR_INVALID_ARG for Transparent or count. */
+    esp_err_t set_background(const BackgroundCfg& cfg);
+    BackgroundCfg get_background() const { return background_.cfg; }
+    /* Repaint the background and mark every window dirty. Used after anything
+       that leaves stale pixels (window moved, unregistered, fullscreen ended). */
+    void request_full_redraw();
 
     void ClampWinToArea(s_bounds_16u bounds, std::shared_ptr<Window> target);
     void ClampToArea(s_bounds_16u bounds, std::shared_ptr<Window> window, bool is_universal);
@@ -446,20 +494,62 @@ public:
     uint16_t GetAvailableHeight();
     uint16_t GetToolbarOffset();
 
-    // Fullscreen
+    /* Fullscreen is a draw filter. While it is active only the fullscreen
+       window is drawn and hit-tested. Every other window stays registered and
+       is set to WIN_VIS_SUSPENDED_BY_FULLSCREEN. The window must be
+       registered first. Calling it for the current fullscreen window does
+       nothing. Calling it for a different window ends the current fullscreen
+       first. */
     void make_window_fullscreen(std::shared_ptr<Window> win);
+    /* Puts back the fullscreen window's layer, position, size and border,
+       resumes only the windows that fullscreen suspended, restores the toolbar
+       state from before, and repaints everything. */
     void restore_from_fullscreen();
     void ResetTheRepositioning();
 
 private:
+    /* The fullscreen window's state before make_window_fullscreen(). */
+    struct SavedWindowState {
+        uint16_t layer = 0;
+        uint16_t x = 0;
+        uint16_t y = 0;
+        uint16_t w = 0;
+        uint16_t h = 0;
+        bool initial_borderless = false;
+        bool current_borderless = false;
+    };
+
     struct FullscreenState {
         bool was_toolbar_active = true;
         uint16_t old_clamped_w = 0;
         uint16_t old_clamped_h = 0;
         uint16_t old_toolbar_offset = 0;
+        SavedWindowState saved;
         std::shared_ptr<Window> fullscreen_win = nullptr;
     };
     FullscreenState fs_state;
+
+    /* The one rule for "does this window take part in this frame".
+       Used by UpdateAll, rebuild_vis_cache and DebugPrintWindowDOM. */
+    bool is_drawable(const std::shared_ptr<Window>& w) const;
+    bool is_registered(const std::shared_ptr<Window>& w) const;
+    /* True when the active fullscreen window is opaque, so the background
+       would be fully covered. */
+    bool fullscreen_hides_background() const;
+
+    /* Background surface. The compositor task (UpdateAll) is the only writer
+       of background_. set_background() hands a config over through
+       bg_pending_cfg_ and bg_pending_. */
+    struct BackgroundSurface {
+        BackgroundCfg cfg;
+        std::shared_ptr<PsramBackgroundTile> tile;
+        bool dirty = true;
+    };
+    BackgroundSurface background_;
+    BackgroundCfg bg_pending_cfg_;
+    std::atomic<bool> bg_pending_{false};
+    void apply_pending_background();
+    void draw_background();
 
     bool windows_repositioned = false;
 

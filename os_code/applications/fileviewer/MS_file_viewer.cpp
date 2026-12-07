@@ -172,7 +172,7 @@ void File_Viewer_App::on_start() {
     // the input task stack.
     fv_app_window = std::make_shared<Window>(
         WindowCfg{
-            .Posx = 0, .Posy = 0, .Layer = 0, .renderPriority = 0,
+            .Posx = 0, .Posy = 0, .Layer = APP_LAYER_MIN, .renderPriority = 0,
             .win_width  = static_cast<uint16_t>(v_env.clamped_screen_dim_w),
             .win_height = static_cast<uint16_t>(v_env.clamped_screen_dim_h),
             .win_rotation = 1,

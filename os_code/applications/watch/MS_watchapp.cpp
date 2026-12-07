@@ -31,7 +31,7 @@ void MyWatchApp::on_start() {
     watch_window = std::make_shared<Window>(
         WindowCfg{
             .Posx = 0, .Posy = 0,
-            .Layer = 0, .renderPriority = 0,
+            .Layer = APP_LAYER_MIN, .renderPriority = 0,
             .win_width  = 280,//static_cast<uint16_t>(v_env.clamped_screen_dim_w),
             .win_height = 240,//static_cast<uint16_t>(v_env.clamped_screen_dim_h),
             .win_rotation = 1,

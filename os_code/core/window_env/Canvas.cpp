@@ -73,7 +73,7 @@ void Canvas::Update(float deltaTime) {
 }
 
 void Canvas::Draw() {
-    if (!m_parentWindow || !m_parentWindow->IsWindowShown) {
+    if (!m_parentWindow || !m_parentWindow->is_shown()) {
         return;
     }
 

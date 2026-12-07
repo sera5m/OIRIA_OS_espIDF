@@ -31,7 +31,7 @@ void SnakeApp::on_start() {
     win = std::make_shared<Window>(
         WindowCfg{
             .Posx = 0, .Posy = 0,
-            .Layer = 0, .renderPriority = 0,
+            .Layer = APP_LAYER_MIN, .renderPriority = 0,
             .win_width  = 280,
             .win_height = 240,
             .win_rotation = 1,

@@ -8,6 +8,8 @@
 
 #include "esp_task_wdt.h"
 #include "hardware/wiring/wiring.h"
+#include "os_code/core/window_env/icons/adafruit_icons.h"   // epd_bmp_wifi_full, epd_bmp_bat_full (toolbar icons)
+#include "os_code/core/window_env/icons/icon_draw.h"         // icon_draw_1bit (Toolbar::DrawToolBar)
 
 static const char *TAG = "MWenv";
 
@@ -80,7 +82,7 @@ Window::~Window() {
     }
 
     // Mark as dead so WindowManager can prune it safely
-    IsWindowShown = false;
+    visibility_.store(WIN_VIS_HIDDEN, std::memory_order_release);
     dirty = false;
 if (text_mtx) { vSemaphoreDelete(text_mtx); text_mtx = nullptr; }
 
@@ -190,7 +192,9 @@ void Window::set_position(uint16_t x, uint16_t y, bool interpolate) {
     dirty = true;
     ESP_LOGI(TAG, "Window moved to (%d, %d)", x, y);
     //gotta clear the screen now, it's ass and leaves shit left on the screen all fucking over
-    fb_clear(0x0000);
+    // The clear is now a background repaint plus a redraw of every window. A bare
+    // fb_clear(0x0000) here wiped the background and left the other windows blank.
+    WindowManager::getInstance().request_full_redraw();
 }
 
 void Window::set_layer(uint8_t layer) {
@@ -513,6 +517,51 @@ void Window::ResumeDrawing() {
     dirty = true;
 }
 
+void Window::set_visibility(WindowVisibility v) {
+    if (v >= WIN_VIS_COUNT) {
+        ESP_LOGE(TAG, "set_visibility: invalid state %d for window '%s'", (int)v, Currentcfg.name);
+        return;
+    }
+    if (visibility_.exchange(v, std::memory_order_acq_rel) == v) return;
+    WindowManager::getInstance().invalidate_vis_cache();
+    dirty = true;   // repaints when it is shown again; a hidden window is skipped by UpdateAll
+}
+
+void Window::hide() {
+    switch (get_visibility()) {
+        case WIN_VIS_SHOWN:
+        case WIN_VIS_SUSPENDED_BY_FULLSCREEN:
+            /* From SUSPENDED the state becomes HIDDEN, so the fullscreen
+               restore does not bring the window back. */
+            set_visibility(WIN_VIS_HIDDEN);
+            WindowManager::getInstance().request_full_redraw();   // clear the pixels it left
+            break;
+        case WIN_VIS_HIDDEN:
+            break;
+        default:
+            ESP_LOGE(TAG, "hide: unknown visibility state on window '%s'", Currentcfg.name);
+            break;
+    }
+}
+
+void Window::show() {
+    switch (get_visibility()) {
+        case WIN_VIS_HIDDEN:
+            set_visibility(WIN_VIS_SHOWN);
+            break;
+        case WIN_VIS_SUSPENDED_BY_FULLSCREEN:
+            /* Fullscreen ends by itself and shows the window then. */
+            ESP_LOGD(TAG, "show: window '%s' is suspended by fullscreen; it returns when fullscreen ends",
+                     Currentcfg.name);
+            break;
+        case WIN_VIS_SHOWN:
+            break;
+        default:
+            ESP_LOGE(TAG, "show: unknown visibility state on window '%s'", Currentcfg.name);
+            break;
+    }
+}
+
 // Text bounds fix for prior recurring issue
 //
 // Problem:
@@ -581,7 +630,7 @@ static inline void fit_text_origin_in_window(
 
 void Window::WinDraw() {
 	
-	if (drawing_halted || !IsWindowShown) return;
+	if (drawing_halted || !is_shown()) return;
 
     
     
@@ -1003,6 +1052,20 @@ bool WindowManager::registerWindow(std::shared_ptr<Window> window) {
         return false;
     }
     
+    if (is_registered(window)) {
+        ESP_LOGW(TAG, "registerWindow: window '%s' is already registered", window->Currentcfg.name);
+        return false;
+    }
+
+    // Layer 0 is the background surface. No window may sit at or below it.
+    // OS_LAYER is not checked here: Window::set_layer() refuses it, and the
+    // OS windows (toolbar, keyboard) take it through claim_os_layer().
+    if (window->Initialcfg.Layer <= BACKGROUND_LAYER) {
+        ESP_LOGW(TAG, "registerWindow: '%s' asked for reserved layer %d, using %d",
+                 window->Currentcfg.name, (int)window->Initialcfg.Layer, (int)APP_LAYER_MIN);
+        window->Initialcfg.Layer = APP_LAYER_MIN;
+    }
+
     // Bounds check - adjust window position if it overlaps toolbar
     if (m_toolbarConfig.showToolbar) {
         uint16_t offset = GetToolbarOffset();
@@ -1055,6 +1118,10 @@ bool WindowManager::registerWindow(std::shared_ptr<Window> window) {
     }
     
     windows.push_back(window);
+    // A window that arrives while another one is fullscreen waits like the others.
+    if (fs_state.fullscreen_win && window != fs_state.fullscreen_win && window->is_shown()) {
+        window->set_visibility(WIN_VIS_SUSPENDED_BY_FULLSCREEN);
+    }
     rebuild_vis_cache();
    // ESP_LOGI(TAG, "Window registered at pos(%d,%d) size(%dx%d), total: %d", window->wi_sizing.Xpos, window->wi_sizing.Ypos, window->wi_sizing.Width, window->wi_sizing.Height,(int)windows.size());
     return true;
@@ -1073,29 +1140,36 @@ bool WindowManager::unregisterWindow(std::shared_ptr<Window> window) {
                  window->Currentcfg.name);
         return false;
     }
+
+    // The fullscreen window is going away: end fullscreen first, so the
+    // windows it suspended come back. restore re-sorts `windows`, so the
+    // iterator is searched again below.
+    if (fs_state.fullscreen_win == window) {
+        ESP_LOGW(TAG, "unregisterWindow: '%s' is the fullscreen window, ending fullscreen",
+                 window->Currentcfg.name);
+        restore_from_fullscreen();
+    }
     
-    // Mark window as hidden before removal
-    window->IsWindowShown = false;
+    // Remove from vector. This is the only place a live window leaves the list.
+    windows.erase(std::find(windows.begin(), windows.end(), window));
     rebuild_vis_cache();
-    window->dirty = true;
-    
-    // Remove from vector
-    windows.erase(it);
     
     ESP_LOGI(TAG, "Window '%s' unregistered, remaining windows: %d", 
              window->Currentcfg.name, (int)windows.size());
     
-    // Force a full screen redraw since a window was removed
-    fb_clear(0x0000);  // Clear screen to background color
+    // Force a full screen redraw since a window was removed:
+    // background first, then every remaining window.
+    request_full_redraw();
     
     return true;
 }
 
 bool WindowManager::PruneDeadWindows() {
     size_t before = windows.size();
+    // Null entries only. Hidden and suspended windows stay registered.
     windows.erase(std::remove_if(windows.begin(), windows.end(),
         [](const auto& w) {
-            return !w || !w->IsWindowShown;
+            return !w;
         }), windows.end());
     
     size_t after = windows.size();
@@ -1196,7 +1270,8 @@ void WindowManager::SetToolbarActive(bool on) {
         addToolbarIco(ico_wifi);
         addToolbarIco(ico_bat);
     }
-    if (toolbar_win_) toolbar_win_->IsWindowShown = on;
+    // Hidden, not unregistered: the toolbar window stays in `windows`.
+    if (toolbar_win_) toolbar_win_->set_visibility(on ? WIN_VIS_SHOWN : WIN_VIS_HIDDEN);
     tb_dirty = true;
     windows_repositioned = false;  // Need to reposition windows again
     for (auto& win : windows) {
@@ -1459,8 +1534,56 @@ void WindowManager::SortWindowsByZOrder() {
 
 // ====================== FULLSCREEN MANAGEMENT ======================
 
+/* Fullscreen is a draw filter, not a purge. State machine, one state in
+   fs_state.fullscreen_win:
+     NORMAL     (fullscreen_win == nullptr)  every SHOWN window draws.
+     FULLSCREEN (fullscreen_win != nullptr)  only that window draws and is
+                hit-tested. The others are SUSPENDED_BY_FULLSCREEN and stay in
+                `windows`.
+   NORMAL -> FULLSCREEN in make_window_fullscreen(), because an app asked for
+   the whole screen. FULLSCREEN -> NORMAL in restore_from_fullscreen(), because
+   the app is done, or because its window was unregistered. Nothing in
+   FULLSCREEN removes a window from `windows`. */
+
+bool WindowManager::is_registered(const std::shared_ptr<Window>& w) const {
+    return w && std::find(windows.begin(), windows.end(), w) != windows.end();
+}
+
+bool WindowManager::is_drawable(const std::shared_ptr<Window>& w) const {
+    if (!w || !w->is_shown()) return false;
+    return !fs_state.fullscreen_win || w == fs_state.fullscreen_win;
+}
+
+bool WindowManager::fullscreen_hides_background() const {
+    const std::shared_ptr<Window>& fw = fs_state.fullscreen_win;
+    if (!fw || !fw->is_shown()) return false;
+    const bool transparent = (fw->win_internal_optionsBitmask & WIN_OPT_TRANSPARENCY) ||
+                             fw->win_backgroundpattern == BgFillType::Transparent;
+    if (transparent) return false;
+    // The window must cover the whole screen. Rotation and clamping can make it smaller.
+    int x = 0, y = 0, w = 0, h = 0;
+    fw->get_physical_bounds(x, y, w, h);
+    return x <= 0 && y <= 0 &&
+           x + w >= (int)v_env.screen_dim_w &&
+           y + h >= (int)v_env.screen_dim_h;
+}
+
 void WindowManager::make_window_fullscreen(std::shared_ptr<Window> win){
     if (!win) return;
+
+    if (!is_registered(win)) {
+        ESP_LOGE(TAG, "make_window_fullscreen: '%s' is not registered", win->Currentcfg.name);
+        return;
+    }
+    if (fs_state.fullscreen_win == win) {
+        ESP_LOGW(TAG, "make_window_fullscreen: '%s' is already fullscreen", win->Currentcfg.name);
+        return;
+    }
+    if (fs_state.fullscreen_win) {
+        ESP_LOGW(TAG, "make_window_fullscreen: '%s' replaces fullscreen window '%s'",
+                 win->Currentcfg.name, fs_state.fullscreen_win->Currentcfg.name);
+        restore_from_fullscreen();
+    }
 
     ESP_LOGI(TAG, "=== FULLSCREEN LOCK ENGAGED for '%s' ===", win->Currentcfg.name);
 
@@ -1468,51 +1591,46 @@ void WindowManager::make_window_fullscreen(std::shared_ptr<Window> win){
     fs_state.was_toolbar_active = m_toolbarConfig.showToolbar;
     fs_state.old_clamped_w = v_env.clamped_screen_dim_w;
     fs_state.old_clamped_h = v_env.clamped_screen_dim_h;
+    fs_state.saved.layer = win->Initialcfg.Layer;
+    fs_state.saved.x = win->wi_sizing.Xpos;
+    fs_state.saved.y = win->wi_sizing.Ypos;
+    fs_state.saved.w = win->wi_sizing.Width;
+    fs_state.saved.h = win->wi_sizing.Height;
+    fs_state.saved.initial_borderless = win->Initialcfg.borderless;
+    fs_state.saved.current_borderless = win->Currentcfg.borderless;
     fs_state.fullscreen_win = win;
 
-    // Kill toolbar!
+    // Hide the toolbar. It stays registered; restore_from_fullscreen() shows it again.
     SetToolbarActive(false);
 
     v_env.clamped_screen_dim_w = v_env.screen_dim_w;
     v_env.clamped_screen_dim_h = v_env.screen_dim_h;
 
     // Force this window to full control
+    if (!win->is_shown()) win->set_visibility(WIN_VIS_SHOWN);
     win->set_layer(FULLSCREEN_LAYER);
     win->set_position(0, 0, false);
     win->set_size(v_env.screen_dim_w, v_env.screen_dim_h);
-    rebuild_vis_cache();
     win->Initialcfg.borderless = true;
     win->Currentcfg.borderless = true;
     win->dirty = true;
-    // Stop all other windows from drawing
 
+    // Suspend every other window that is showing. Windows the owner hid
+    // stay HIDDEN, so restore does not show them.
     for (auto& w : windows) {
-        if (w && w != win) w->HaltDrawing();
-    }
-    vTaskDelay(pdMS_TO_TICKS(50));   // was 30
-
-
-
-
-    // **Aggressive cleanup**
-    PruneDeadWindows();
-    windows_repositioned = true;
-    ResetRepositioning();
-
-    // Remove all other windows temporarily (except this one)
-    for (auto it = windows.begin(); it != windows.end(); ) {
-        if (*it && *it != win) {
-            (*it)->IsWindowShown = false;
-            it = windows.erase(it);
-        } else {
-            ++it;
+        if (w && w != win && w->is_shown()) {
+            w->set_visibility(WIN_VIS_SUSPENDED_BY_FULLSCREEN);
         }
     }
 
-    RepositionAllWindows();   // should be harmless now
-    win->WinDraw();
+    // No direct WinDraw() here and no delay for the compositor. UpdateAll() is
+    // the only code that writes the framebuffer. It sees the filter on its next
+    // frame and draws this window, which is dirty and covers the screen.
+    rebuild_vis_cache();
+    request_full_redraw();
+    g_display_dirty = true;
 
-    ESP_LOGI(TAG, "Fullscreen lock active. Other windows pruned.");
+    ESP_LOGI(TAG, "Fullscreen lock active. Other windows suspended, still registered.");
 }
 
 void WindowManager::restore_from_fullscreen()
@@ -1524,23 +1642,38 @@ void WindowManager::restore_from_fullscreen()
     v_env.clamped_screen_dim_w = fs_state.old_clamped_w;
     v_env.clamped_screen_dim_h = fs_state.old_clamped_h;
 
-    SetToolbarActive(fs_state.was_toolbar_active);
+    // The fullscreen window may stay registered (an app can go fullscreen and
+    // back). Give it the layer, position, size and border it had before.
+    std::shared_ptr<Window> fs_win = fs_state.fullscreen_win;
+    fs_win->Initialcfg.Layer = fs_state.saved.layer;   // direct: set_layer() refuses OS_LAYER
+    fs_win->set_position(fs_state.saved.x, fs_state.saved.y, false);
+    fs_win->set_size(fs_state.saved.w, fs_state.saved.h);
+    fs_win->Initialcfg.borderless = fs_state.saved.initial_borderless;
+    fs_win->Currentcfg.borderless = fs_state.saved.current_borderless;
+    fs_win->dirty = true;
 
-    // Force full redraw after restore
-    for (auto& win : windows) {
-        if (win) {
-            win->dirty = true;
-            win->ResumeDrawing();
+    // Resume only what fullscreen suspended. HIDDEN windows stay hidden.
+    for (auto& w : windows) {
+        if (w && w->get_visibility() == WIN_VIS_SUSPENDED_BY_FULLSCREEN) {
+            w->set_visibility(WIN_VIS_SHOWN);
         }
     }
-    g_display_dirty = true;
 
+    // Clear the filter before anything that checks it (RepositionAllWindows
+    // returns early while it is set).
     fs_state.fullscreen_win.reset();
+
+    // Toolbar back to its state before fullscreen. Marks all windows dirty and
+    // asks for a new reposition pass.
+    SetToolbarActive(fs_state.was_toolbar_active);
+
     windows_repositioned = false;   // re-enable normal behavior
     ResetRepositioning();
     RepositionAllWindows();
 
-
+    SortWindowsByLayer();           // layers changed; also rebuilds vis_cache
+    request_full_redraw();          // background first, then every window
+    g_display_dirty = true;
 }
 
 void WindowManager::ResetTheRepositioning() {
@@ -1565,10 +1698,12 @@ void WindowManager::UpdateToolbar() {
 void WindowManager::rebuild_vis_cache()
 {
     vis_cache.clear();
+    /* The background surface is never added here, so window_at() returns
+       nullptr over it. */
     /* windows is sorted low-to-high, so the back is the top. */
     for (auto it = windows.rbegin(); it != windows.rend(); ++it) {
         auto& w = *it;
-        if (!w || !w->IsWindowShown) continue;
+        if (!is_drawable(w)) continue;   // hidden, suspended and filtered-out windows are not hit-testable
         int x = 0, y = 0, ww = 0, wh = 0;
         w->get_physical_bounds(x, y, ww, wh);
         if (ww <= 0 || wh <= 0) continue;
@@ -1599,15 +1734,96 @@ void WindowManager::SortWindowsByLayer() {
     rebuild_vis_cache();
 }
 
+// ====================== BACKGROUND SURFACE ======================
+
+esp_err_t WindowManager::set_background(const BackgroundCfg& cfg) {
+    if (cfg.pattern == BgFillType::Transparent || cfg.pattern >= BgFillType::count) {
+        ESP_LOGE(TAG, "set_background: pattern %d is not drawable as a background", (int)cfg.pattern);
+        return ESP_ERR_INVALID_ARG;
+    }
+    // Written here, applied by the compositor task in UpdateAll(). The flag is
+    // set after the config, and the compositor clears it before it reads.
+    bg_pending_cfg_ = cfg;
+    bg_pending_.store(true, std::memory_order_release);
+    return ESP_OK;
+}
+
+void WindowManager::apply_pending_background() {
+    if (!bg_pending_.exchange(false, std::memory_order_acq_rel)) return;
+    const BackgroundCfg c = bg_pending_cfg_;
+
+    if (c.pattern == BgFillType::Solid) {
+        background_.tile.reset();   // Solid needs no tile; free the PSRAM
+    } else {
+        if (!background_.tile) {
+            background_.tile = std::make_shared<PsramBackgroundTile>(WENV_BG_TILE_SIZE, WENV_BG_TILE_SIZE);
+        }
+        if (background_.tile->allocated) {
+            background_.tile->pbt_cfg.fill_type = c.pattern;
+            // The tile is blitted into the framebuffer as raw words, so it
+            // holds panel-order colors. fb_clear() swaps by itself.
+            background_.tile->generate_pattern(c.pattern, lcd_color(c.primary), lcd_color(c.secondary));
+        } else {
+            ESP_LOGW(TAG, "background tile allocation failed, drawing solid primary color");
+        }
+    }
+    background_.cfg = c;
+    background_.dirty = true;
+    ESP_LOGI(TAG, "Background set: pattern %d, primary=0x%04X, secondary=0x%04X",
+             (int)c.pattern, c.primary, c.secondary);
+}
+
+void WindowManager::draw_background() {
+    const BackgroundCfg& c = background_.cfg;
+    // Fill with the primary color first. For Solid this is the whole job. For
+    // patterns it also tells the driver that the whole frame changed.
+    fb_clear(c.primary);
+
+    if (c.pattern != BgFillType::Solid && background_.tile && background_.tile->allocated) {
+        const uint16_t W  = v_env.screen_dim_w;
+        const uint16_t H  = v_env.screen_dim_h;
+        const uint16_t TW = background_.tile->pbt_cfg.tileSize_x;
+        const uint16_t TH = background_.tile->pbt_cfg.tileSize_y;
+        // (W/TW)*(H/TH) blits, about 72 on a 240x280 screen. Runs only when the
+        // background changed, not every frame.
+        for (uint16_t ty = 0; ty < H; ty += TH) {
+            for (uint16_t tx = 0; tx < W; tx += TW) {
+                blit_tile_clipped(tx, ty, 0, 0, W, H,
+                                  framebuffer, background_.tile->pseudoframebuffer, TW, TH);
+            }
+        }
+    }
+    background_.dirty = false;
+}
+
+void WindowManager::request_full_redraw() {
+    background_.dirty = true;
+    for (auto& w : windows) {
+        if (w) w->dirty = true;
+    }
+}
+
+const char* win_visibility_name(WindowVisibility v) {
+    switch (v) {
+        case WIN_VIS_SHOWN:                   return "shown";
+        case WIN_VIS_HIDDEN:                  return "hidden";
+        case WIN_VIS_SUSPENDED_BY_FULLSCREEN: return "suspended_by_fullscreen";
+        default:
+            ESP_LOGE(TAG, "win_visibility_name: invalid state %d", (int)v);
+            return "invalid";
+    }
+}
+
 void WindowManager::DebugPrintWindowDOM() const {
     ESP_LOGI(TAG, "[debug print]");
     ESP_LOGI(TAG, "<window manager>");
     ESP_LOGI(TAG, "<bar>");  // placeholder for toolbar if you want
 
     for (const auto& win : windows) {
-        if (!win || !win->IsWindowShown) continue;
+        if (!win) continue;
 
-        ESP_LOGI(TAG, ">window \"%s\"", win->Currentcfg.name);
+        ESP_LOGI(TAG, ">window \"%s\" visibility=%s", win->Currentcfg.name,
+                 win_visibility_name(win->get_visibility()));
 
         // Background info
         const char* tileType = "unknown";
@@ -1680,15 +1896,9 @@ void WindowManager::UpdateAll(bool force, bool ToolbarUpdate, bool repositionWin
         did_any_drawing = true;
     }
 
-    // Remove dead windows
-    for (auto it = windows.begin(); it != windows.end(); ) {
-        if (!*it || !(*it)->IsWindowShown) {
-            it = windows.erase(it);
-            did_any_drawing = true;
-            continue;
-        }
-        ++it;
-    }
+    // Remove null entries. Hidden and suspended windows stay registered;
+    // only unregisterWindow() removes a live window.
+    if (PruneDeadWindows()) did_any_drawing = true;
 
     // Sort by layer
     std::sort(windows.begin(), windows.end(),
@@ -1698,6 +1908,19 @@ void WindowManager::UpdateAll(bool force, bool ToolbarUpdate, bool repositionWin
             return a->Initialcfg.Layer < b->Initialcfg.Layer;
         });
     rebuild_vis_cache();
+
+    // Background surface: first in the frame. When it repaints it covers the
+    // windows, so every window that takes part in this frame redraws after it.
+    // An opaque fullscreen window covers the whole screen, so the background
+    // is skipped and stays marked dirty until fullscreen ends.
+    apply_pending_background();
+    if (background_.dirty && !fullscreen_hides_background()) {
+        draw_background();
+        for (auto& win : windows) {
+            if (is_drawable(win)) win->dirty = true;
+        }
+        did_any_drawing = true;
+    }
 
     // Draw toolbar BEHIND windows
     if (!draw_toolbar_ontop && ToolbarUpdate && m_toolbarConfig.showToolbar) {
@@ -1709,7 +1932,7 @@ void WindowManager::UpdateAll(bool force, bool ToolbarUpdate, bool repositionWin
     // Draw windows
     int window_count = 0;
     for (auto& win : windows) {
-        if (!win) continue;
+        if (!is_drawable(win)) continue;   // fullscreen filter + visibility: not drawn, not updated
 
         if (force) win->enable_refresh_override = true;
 
