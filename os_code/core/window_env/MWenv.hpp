@@ -35,6 +35,7 @@
 
 #include "PsramBackgroundTile.hpp"
 #include "Canvas.hpp"
+#include "wenv_background.hpp"
 #include "enums_window_env.h"
 #include "structs_window_env.h"
 
@@ -245,6 +246,8 @@ public:
     bool window_highlighted = false;
 
     void get_physical_bounds(int& out_x, int& out_y, int& out_w, int& out_h);
+    /* get_physical_bounds() as a WenvRect (screen space, clamped). */
+    WenvRect screen_rect();
 
     explicit Window(const WindowCfg& cfg, const std::string& initialContent = "");
 
@@ -446,15 +449,38 @@ public:
     bool unregisterWindow(std::shared_ptr<Window> window);
 
     /* System background surface. Covers the whole screen, below all windows,
-       never in vis_cache, so window_at() returns nullptr over it.
-       Takes effect on the next UpdateAll() frame, where the compositor task
-       regenerates the tile and repaints. Call from one task at a time.
-       Returns ESP_ERR_INVALID_ARG for Transparent or count. */
+       never in vis_cache, so window_at() returns nullptr over it. It is not
+       a window (see wenv_background.hpp).
+       set_background() validates the config and hands it to the compositor
+       task, which applies it (tile bake, field grid, curve conversion) at the
+       start of the next UpdateAll() frame and repaints the whole screen.
+       Any task. Returns ESP_ERR_INVALID_ARG for a bad config (logged). */
     esp_err_t set_background(const BackgroundCfg& cfg);
-    BackgroundCfg get_background() const { return background_.cfg; }
-    /* Repaint the background and mark every window dirty. Used after anything
-       that leaves stale pixels (window moved, unregistered, fullscreen ended). */
+    /* The last config passed to set_background() (the default until then). */
+    BackgroundCfg get_background() const;
+    /* Theme for the background roles. Same hand-off as set_background(); the
+       field grid is kept, only colors change. Windows keep their own
+       ui_style_t and are not changed by this. Any task. */
+    esp_err_t set_theme(const ui_style_t& theme);
+    ui_style_t get_theme() const;
+    /* Paint the background into one rect of the framebuffer, exactly as a
+       full repaint would. Compositor task only (UpdateAll or a WinDraw()
+       called from it), because it writes the framebuffer. A transparent
+       panel calls this for its own rect before drawing its content, and can
+       pass a palette from wenv_bg_palette() to tint the background.
+       ESP_ERR_INVALID_STATE if there is no framebuffer. */
+    esp_err_t draw_background_rect(int16_t x, int16_t y, int16_t w, int16_t h,
+                                   const BgPalette* palette_override = nullptr);
+    /* Mark a screen rect as exposed: the next frames repaint the background
+       there and redraw the windows over it. Any task. */
+    void invalidate_background_rect(int16_t x, int16_t y, int16_t w, int16_t h);
+    /* Repaint the whole background and mark every window dirty. Used where
+       everything changes (fullscreen start/end, new background, new theme). */
     void request_full_redraw();
+    /* Exposure of a window that moved or changed size: old rect minus new
+       rect becomes background damage. Called by Window::set_position(),
+       Window::set_size() and the reposition/clamp code. */
+    void invalidate_exposed(const WenvRect& old_rect, const WenvRect& new_rect);
 
     void ClampWinToArea(s_bounds_16u bounds, std::shared_ptr<Window> target);
     void ClampToArea(s_bounds_16u bounds, std::shared_ptr<Window> window, bool is_universal);
@@ -537,19 +563,23 @@ private:
        would be fully covered. */
     bool fullscreen_hides_background() const;
 
-    /* Background surface. The compositor task (UpdateAll) is the only writer
-       of background_. set_background() hands a config over through
-       bg_pending_cfg_ and bg_pending_. */
-    struct BackgroundSurface {
-        BackgroundCfg cfg;
-        std::shared_ptr<PsramBackgroundTile> tile;
-        bool dirty = true;
+    /* Background surface. The compositor task (UpdateAll) owns bg_ and is
+       the only code that renders it. Other tasks reach it only through
+       bg_req_ (config and theme hand-off) and bg_damage_ (exposed rects),
+       both guarded by spinlocks. */
+    struct BackgroundRequest {
+        mutable portMUX_TYPE mux = portMUX_INITIALIZER_UNLOCKED;   // locked by const getters too
+        BackgroundCfg cfg;                 // last requested config
+        ui_style_t    theme = ui_style_dark();   // default theme of the OS
+        bool          cfg_pending   = false;
+        bool          theme_pending = false;
     };
-    BackgroundSurface background_;
-    BackgroundCfg bg_pending_cfg_;
-    std::atomic<bool> bg_pending_{false};
+    BackgroundRequest bg_req_;
+    WenvBackground    bg_;
+    WenvBgDamage      bg_damage_;
     void apply_pending_background();
-    void draw_background();
+    /* Paint this frame's damage. Returns true when anything was painted. */
+    bool paint_background_damage(bool covered);
 
     bool windows_repositioned = false;
 

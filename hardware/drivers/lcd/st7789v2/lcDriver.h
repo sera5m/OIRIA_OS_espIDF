@@ -94,6 +94,9 @@ void framebuffer_swap(void);  // Atomically swap front/back
 void framebuffer_alloc(void);
 bool framebuffer_delete(void);
 void fb_clear(uint16_t color);
+// Mark rows y0..y1 (inclusive, clamped) as changed for the delta refresh.
+// Call after writing `framebuffer` directly instead of through fb_* calls.
+void fb_mark_rows_dirty(int y0, int y1);
 // lcDriver.h - should have these
 void lcd_init_simple(void);
 void lcd_refresh_screen(void);

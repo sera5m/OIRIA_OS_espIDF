@@ -7,8 +7,12 @@ Original monolithic `MWenv.cpp` / `MWenv.hpp` split into three units:
 | **Psram tile** | `PsramBackgroundTile.hpp` | `PsramBackgroundTile.cpp` | `BgFillType`, `p_bgTile_cfg`, `PsramBackgroundTile`, `blit_tile` / `blit_tile_clipped` |
 | **Canvas** | `Canvas.hpp` | `Canvas.cpp` | `CanvasCfg`, `Canvas` |
 | **Window / WindowManager** | `MWenv.hpp` | `MWenv.cpp` | rich-text tags, `WindowCfg`, `Window`, toolbar types, `WindowManager`, display-push task |
+| **Background surface** | `wenv_background.hpp` | `wenv_background.cpp` | `WenvBackground` (renderer), `WenvBgDamage` (exposed rects), `WenvRect` helpers, `wenv_bg_palette()` |
+| **Background presets** | `wenv_bg_presets.hpp` | `wenv_bg_presets.cpp` | `wenv_bg_preset_solid()`, `wenv_bg_preset_topography()`, `wenv_bg_preset_contours()` |
 
-`enums_window_env.h` (`WindowVisibility`) and `structs_window_env.h` (`BackgroundCfg`) are header-only and are included by `MWenv.hpp`. They need no CMake entry.
+`enums_window_env.h` (`WindowVisibility`), `enums_wenv_background.h` (`BgMode`, `BgCurveType`), `ui/ui_style_role.h` (`ui_style_role_t`) and `structs_window_env.h` (`BackgroundCfg` and its parts) are header-only and are included by `MWenv.hpp`. They need no CMake entry.
+
+The background rasterizers and the Bayer matrix come from `code_stuff/precomputed_math/gfx_raster_i16.c` (see `precomputed_math_notes.md` there).
 
 `wenv_basicThemes.h` is unchanged and lives beside these files.
 
@@ -33,6 +37,9 @@ set(srcs
     "os_code/core/window_env/MWenv.cpp"
     "os_code/core/window_env/Canvas.cpp"
     "os_code/core/window_env/PsramBackgroundTile.cpp"
+    "os_code/core/window_env/wenv_background.cpp"
+    "os_code/core/window_env/wenv_bg_presets.cpp"
+    "code_stuff/precomputed_math/gfx_raster_i16.c"
 )
 ```
 

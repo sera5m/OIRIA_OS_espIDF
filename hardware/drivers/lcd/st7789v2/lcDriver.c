@@ -81,6 +81,14 @@ static inline void mark_all_dirty(bool dirty)
     memset(changed_rows_bitmask, dirty ? 0xFF : 0x00, sizeof(changed_rows_bitmask));
 }
 
+// Public form of mark_rows_dirty() for code that writes `framebuffer`
+// directly (blits, the window manager background). Without it the delta
+// refresh in lcd_fb_display_framebuffer() does not send those rows.
+void fb_mark_rows_dirty(int y0, int y1)
+{
+    mark_rows_dirty(y0, y1);
+}
+
 // ===================================================================
 // FAST FILL HELPER
 // ===================================================================

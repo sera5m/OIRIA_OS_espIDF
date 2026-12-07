@@ -193,7 +193,12 @@ WINDOW(7)
        puts everything back and resumes only the suspended windows.
 
        The background is a system surface below layer 1. It is not in the
-       window vector and is not hit-testable. set_background() sets it.
+       window vector and is not hit-testable. set_background() sets it:
+       solid, tiled (one repeating PSRAM tile), or a procedural field with
+       contour lines and Bayer dither, plus overlay lines/arcs/Beziers.
+       It is repainted only where pixels are exposed (a window moved,
+       shrank, hid or closed), and in full on a new config or theme.
+       draw_background_rect() paints any rect exactly like a full repaint.
 
 WINDOWMGR(7)
        WindowManager is a singleton. getInstance() returns it.
@@ -203,9 +208,11 @@ WINDOWMGR(7)
 
            samples the focus epoch
            prunes null entries
-           draws the background if it changed
+           applies a pending background config or theme
+           paints the exposed background rects
            optionally repositions
-           draws each window (WinDraw)
+           draws each window (WinDraw); a window redraws if background
+           was painted under it or a lower window redrew over it
            draws the toolbar
            acks the focus epoch
 

@@ -46,3 +46,50 @@ Not done, follow-ups:
 - `keyboard.cpp`, `MS_healthapp.cpp` and `MS_settings.cpp` call `Window` constructors and `WindowManager::add_window()` / `remove_window()` that do not exist. They do not build on main. Not changed here.
 - `appManager::set_focused_app()` sets the focused window to `FULLSCREEN_LAYER`. A suspended window that gets focus stays suspended.
 - `RepositionAllWindows()` also moves the toolbar window.
+
+---
+
+December 07, 2026, 13:20 CST
+
+Goal: real background rendering. The background is still not a window. It can be solid, a repeating tile (the same `PsramBackgroundTile` technique the windows use), or a procedural field, with overlay curves on top. It is repainted only where pixels are exposed.
+
+Changes:
+- New `enums_wenv_background.h`: `BgMode` (Solid, Tiled, Field) and `BgCurveType` (Line, QuadBezier, Parabola, Circle, Arc).
+- New `ui/ui_style_role.h`: `ui_style_role_t` (bg, fg, accent, border, highlight). `ui_style.h` gained `ui_style_role_color()`.
+- `structs_window_env.h`: `BackgroundCfg` replaced. Old fields `pattern`, `primary`, `secondary` (raw RGB565) are gone. New fields: `mode`, `ramp` (`BgRampRoles`: lo, hi, edge, overlay as theme roles), `tile_pattern`, `field` (`BgFieldCfg`: `uv_scale`, `zone_w_log2`, `zone_h_log2`, `bands`, `contour_edges`, `dither_fill`, up to 8 Gaussian blobs and 4 sin*cos waves), `curves[8]` + `curve_count` (`BgCurveCfg`). Also `BgPalette` (resolved colors) and the capacity constants. Defaults give solid black, as before.
+- New `wenv_background.hpp/.cpp`:
+  - `WenvBackground` renderer. `apply()` does all setup work: tile bake (generated in host order, then byte-swapped once with `lcd_swap_buffer()`), field grid, parabola-to-Bezier conversion. `draw_rect()` is integer only.
+  - Field: the screen is split into zones (16x16 by default, 16..64 px, powers of two). `build_field()` evaluates the field (float `expf`/`sinf`/`cosf`) only at zone corners, normalizes to Q12 and stores it in a 16x19 grid (608 bytes). Per pixel, `field_band_row()` interpolates bilinearly in integer, stepping across each zone with one add. The corners are shared by neighboring zones, so the field is continuous and there are no seams. Band = (z * bands) >> 12. A pixel is a contour pixel when its band differs from the pixel to the right or below (one pixel of margin is evaluated). Other pixels are Bayer-dithered between the lo and hi roles, with a density per band.
+  - `WenvBgDamage`: exposed rects from any task (spinlock), active for `WENV_FB_BUFFER_AGE` (2) frames because lcDriver double-buffers and swaps after every frame. More than 8 new rects in a frame become one full repaint.
+  - `WenvRect` helpers including `wenv_rect_subtract()` (old minus new, up to 4 rects) and `wenv_bg_palette()`.
+- New `wenv_bg_presets.hpp/.cpp`: `wenv_bg_preset_solid()` (the default), `wenv_bg_preset_topography()` (three blobs + 0.5 sin x cos y, dithered bands, contours, one rotated parabola and two arcs), `wenv_bg_preset_contours()`. None is enabled. To try one: `WindowManager::getInstance().set_background(wenv_bg_preset_topography());`. To go back: `set_background(wenv_bg_preset_solid())`.
+- `MWenv.hpp/.cpp` (`WindowManager`):
+  - `set_background()` validates (`ESP_ERR_INVALID_ARG`) and hands the config to the compositor under a spinlock. `get_background()` returns the last requested config.
+  - New `set_theme()` / `get_theme()`: the style the background roles resolve against (default `ui_style_dark()`). A theme change keeps the field grid and only re-colors. Windows keep their own `style`.
+  - New `draw_background_rect(x, y, w, h, palette_override)`: compositor task only. A transparent panel can call it for its own rect from its `WinDraw()`, with a palette from `wenv_bg_palette()` to tint the background.
+  - New `invalidate_background_rect()` and `invalidate_exposed(old, new)`.
+  - `UpdateAll()`: applies a pending config/theme (full repaint), paints the damage rects, then in the window loop marks a window dirty when background was painted under it, or when a window below it redrew over part of it (bounding box of everything drawn so far: one rect test per window, not pairwise). Damage is aged at the end of the frame. Under an opaque fullscreen window nothing is painted and full damage waits.
+  - Exposure sources: `Window::set_position()` and `Window::set_size()` (old rect minus new rect), `Window::hide()` (its rect), `unregisterWindow()` (its rect if it was drawn), `SetToolbarActive(false)` (toolbar rect), `RepositionAllWindows()` and `ClampWinToArea()` (they write positions directly, so they now report old minus new). Full repaint: `make_window_fullscreen()`, `restore_from_fullscreen()`, `set_background()`, `set_theme()`, first frame.
+  - New `Window::screen_rect()`.
+  - Removed `BackgroundSurface`, `draw_background()`, `bg_pending_cfg_`, `bg_pending_`.
+  - `RepositionAllWindows()` switch got a `default`.
+- `hardware/drivers/lcd/st7789v2/lcDriver.c/.h`: new `fb_mark_rows_dirty(y0, y1)`, a public form of the static `mark_rows_dirty()`. The background writes `framebuffer` directly; without this the delta refresh would not send those rows. The old background relied on `fb_clear()` marking every row.
+- `main/CMakeLists.txt`: added `wenv_background.cpp`, `wenv_bg_presets.cpp`.
+- `README.md` here, root `readme.md` and `styleguide.md` updated.
+
+Why: a background redrawn in full on every window change costs a full-screen pass and erased windows that did not need it. A field evaluated with `expf` per pixel is hundreds of cycles per pixel; corners plus integer bilinear is a few. Ordered dither and a fixed zone grid depend only on the pixel position, so any rect repaints exactly as the full screen does, which is what makes partial repaint safe.
+
+Verification level:
+- Host test (not in the repo build; in `/workspace/oiria-bg-hostcheck` on the machine that made this change) of `wenv_background.cpp` + `PsramBackgroundTile.cpp` + `gfx_raster_i16.c` with a host framebuffer: default is black; for solid, topography, contours, tiled + arc, and 32x64 zones with 32 bands, painting the screen as random disjoint rects, and as 300 random overlapping rects (some partly off screen), gives the same framebuffer as one full repaint; dirty rows match each rect; the topography preset uses only palette colors; a theme change changes colors and moves no pixel; a palette override stays inside its rect and uses only its colors; validation rejects bad zones, bands, counts, parabola, transparent tile, mode and role; `wenv_rect_subtract()` checked pixel by pixel on 20000 random pairs; damage aging, overflow, covered frames and off-screen rects.
+- `clang++ -fsyntax-only` with stub ESP-IDF headers on every file that includes `MWenv.hpp`, `structs_window_env.h`, `ui_style.h` or `lcDriver.h`: the error count per file is the same as on main (all from the stubs or pre-existing).
+- Not built with ESP-IDF. Not run on the device. The per-pixel cost on the S3 was not measured.
+
+Not done, follow-ups:
+- Contours follow the bilinear interpolation, so with 16 px zones small closed contours look like polygons. Smaller zones need a larger grid; 16 px is the minimum (`WENV_BG_ZONE_LOG2_MIN`).
+- No transparent panel uses `draw_background_rect()` yet. `WIN_OPT_TRANSPARENCY` is still not implemented in `Window::WinDraw()`.
+- A window frozen with `HaltDrawing()` does not redraw, so background painted under it erases it. This was also true of the old full repaint.
+- `enable_refresh_override` is set by `UpdateAll(force = true)` and never cleared (pre-existing). Such windows draw every frame, so with the new overlap rule every window above them that overlaps them also redraws every frame. Correct, but slower.
+- Windows still repaint their whole rect when dirty, not only the damaged part.
+- Internal RAM: `WenvBackground` is about 2 KB (field grid 608 B, two band rows 482 B, a config copy), `WenvBgDamage` about 0.2 KB, plus two `BackgroundCfg` copies of about 0.7 KB (the request and the compositor's static copy). All live in the `WindowManager` singleton or as statics, not in PSRAM. Sizes measured on the host (64-bit), the S3 is slightly smaller.
+- Window tiles (`Window::WinDraw()` non-solid fills) still are not byte-swapped, and `Window::bgTile` rows are not marked for the delta refresh. Not changed here.
+- Pre-existing breakage left alone: `Canvas.cpp` (`m_zone_n`, `kMaxZones`, `m_zones`), and the old Window API in `keyboard.cpp`, `MS_healthapp.cpp`, `MS_settings.cpp`.
