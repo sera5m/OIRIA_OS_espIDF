@@ -16,7 +16,9 @@
 #   blitmap.sh font  -i FONT  -n NAME [options]   TTF/OTF/BDF/PCF/PNG grid -> bm_NAME.h/.c
 #   blitmap.sh image -i IMAGE -n NAME [options]   PNG/BMP -> bmi_NAME.h/.c
 #   blitmap.sh icons -i A.png -i B.png -n SET     PNG/BMP list -> bmis_SET.h/.c (inline text icons)
-#   blitmap.sh font --help / image --help / icons --help for all options.
+#   blitmap.sh vector -i FONT -n NAME [options]   TTF/OTF outlines -> vf_NAME.h/.c (SVG paths for
+#                                                 lcd/vfont, rasterized on the device at any size)
+#   blitmap.sh font --help / image --help / icons --help / vector --help for all options.
 #
 # Examples:
 #   blitmap.sh font -i DejaVuSansMono.ttf --size 16 --ranges ascii,latin1 -n dejavu_mono_16
@@ -26,6 +28,7 @@
 #   blitmap.sh font -i Tamzen5x9r.bdf --subpixel -n micro_sp
 #   blitmap.sh image -i battery.png -n battery
 #   blitmap.sh icons -i battery.png -i wifi.png --height 8 --bpp 2 -n status
+#   blitmap.sh vector -i Orbitron.ttf --wght 700 --ranges ascii -n display --golden 24
 set -euo pipefail
 
 PY="${BLITMAP_PYTHON:-python3}"
@@ -1041,6 +1044,244 @@ def cmd_icons(args):
     print("   wrote %s.h/.c and previews in %s" % (base, pdir))
 
 
+VFONT_SRC_VERSION = 1       # VFONT_SRC_VERSION in lcd/vfont/structs_vfont.h
+VECTOR_OUTLINE_EXT = (".ttf", ".otf", ".ttc")
+
+
+class VectorGlyph:
+    """One outline: SVG path in font units (y down, origin on the baseline at
+    the pen), control box in the same space, advance in font units."""
+    def __init__(self, cp, path, box, advance):
+        self.cp, self.path, self.box, self.advance = cp, path, box, advance
+
+
+def open_vector_face(args):
+    need_freetype()
+    import freetype
+    face = freetype.Face(args.input)
+    if not face.is_scalable:
+        die("'%s' has no outlines" % args.input)
+    if args.wght is not None:
+        try:
+            face.set_var_design_coords((args.wght,))
+        except Exception as e:
+            die("--wght: '%s' is not a variable font with a weight axis (%s)" % (args.input, e))
+    # One pixel per font unit, in 26.6: the outline points are font units
+    # times 64, with the variation applied (FT_LOAD_NO_SCALE skips it).
+    face.set_char_size(face.units_per_EM * 64, 0, 72, 72)
+    return face
+
+
+def outline_to_path(outline):
+    """FreeType outline (26.6, y up) -> SVG path string (font units, y down)."""
+    parts = []
+    cur = [None]
+
+    def pt(v):
+        return "%d %d" % (round(v.x / 64), -round(v.y / 64))
+
+    def move_to(a, _):
+        if parts:
+            parts.append("Z")
+        cur[0] = pt(a)
+        parts.append("M" + cur[0])
+
+    def line_to(a, _):
+        p = pt(a)
+        if p != cur[0]:          # FreeType repeats the start point; skip empty segments
+            parts.append("L" + p)
+        cur[0] = p
+
+    def conic_to(c, a, _):
+        cur[0] = pt(a)
+        parts.append("Q" + pt(c) + " " + cur[0])
+
+    def cubic_to(c1, c2, a, _):
+        cur[0] = pt(a)
+        parts.append("C" + pt(c1) + " " + pt(c2) + " " + cur[0])
+
+    outline.decompose(None, move_to=move_to, line_to=line_to, conic_to=conic_to, cubic_to=cubic_to)
+    if parts:
+        parts.append("Z")
+    return "".join(parts)
+
+
+def load_vector_glyphs(args, face):
+    """[VectorGlyph] sorted by codepoint, and the count of missing ones."""
+    import freetype
+    flags = freetype.FT_LOAD_NO_HINTING | freetype.FT_LOAD_NO_BITMAP
+    out, missing = [], 0
+    for cp in parse_ranges(args.ranges):
+        if face.get_char_index(cp) == 0:
+            missing += 1
+            continue
+        face.load_char(cp, flags)
+        g = face.glyph
+        path = outline_to_path(g.outline)
+        if path:
+            cb = g.outline.get_cbox()
+            box = (math.floor(cb.xMin / 64), -math.ceil(cb.yMax / 64),
+                   math.ceil(cb.xMax / 64), -math.floor(cb.yMin / 64))
+        else:
+            box = (0, 0, 0, 0)
+        if len(path) > 0xFFFF:
+            die("U+%04X: path is %d bytes (limit 65535)" % (cp, len(path)))
+        out.append(VectorGlyph(cp, path, box, round(g.advance.x / 64)))
+    if not out:
+        die("none of the --ranges codepoints are in '%s'" % args.input)
+    return sorted(out, key=lambda v: v.cp), missing
+
+
+def vector_metrics(face):
+    """(units_per_em, ascender, descender, line_gap) from the hhea values."""
+    asc, desc = face.ascender, face.descender
+    gap = max(0, face.height - (asc - desc))
+    return face.units_per_EM, asc, desc, gap
+
+
+def vector_fallback(args, gl):
+    fb = args.fallback
+    idx = {g.cp: i for i, g in enumerate(gl)}
+    if fb is None:
+        return idx.get(0x3F, NO_GLYPH)
+    if fb < 0:
+        return NO_GLYPH
+    if fb not in idx:
+        die("--fallback U+%04X is not in the font" % fb)
+    return idx[fb]
+
+
+def c_string_lines(text, indent="    "):
+    """A C string literal (split for readability); path data is ASCII."""
+    return [indent + '"%s"' % text[i:i + 96] for i in range(0, len(text), 96)] or [indent + '""']
+
+
+def vector_c_lines(args, hc, gl, metrics, fallback):
+    sym = "vf_" + args.name
+    upem, asc, desc, gap = metrics
+    hh = hc + ["#pragma once", '#include "%s"' % args.vfont_include, ""] + \
+        extern_c_block(["extern const vfont_src_t %s;" % sym])
+    cc = hc + ['#include "%s.h"' % sym, "", "static const char %s_paths[] =" % sym]
+    offsets, off = [], 0
+    for g in gl:
+        offsets.append(off)
+        if g.path:
+            cc.append("    /* U+%04X%s */" % (g.cp, c_char(g.cp)))
+            cc += c_string_lines(g.path)
+        off += len(g.path)
+    if off == 0:
+        cc.append('    ""')
+    cc[-1] += ";"
+    cc += ["", "static const vfont_glyph_src_t %s_glyphs[] = {" % sym]
+    for g, o in zip(gl, offsets):
+        cc.append("    { 0x%04X, %d, %d, %d, %d, %d, %d, %d },%s" % (
+            g.cp, o, len(g.path), g.advance, g.box[0], g.box[1], g.box[2], g.box[3],
+            "  /* '%s' */" % chr(g.cp) if c_char(g.cp) else ""))
+    cc += ["};", "",
+           "const vfont_src_t %s = {" % sym,
+           "    .version = VFONT_SRC_VERSION,",
+           "    .reserved = { 0, 0, 0 },",
+           "    .units_per_em = %d," % upem,
+           "    .ascender = %d," % asc,
+           "    .descender = %d," % desc,
+           "    .line_gap = %d," % gap,
+           "    .glyph_count = %d," % len(gl),
+           "    .fallback = %s," % ("VFONT_NO_GLYPH" if fallback == NO_GLYPH else str(fallback)),
+           "    .glyphs = %s_glyphs," % sym,
+           "    .paths = %s_paths," % sym,
+           '    .name = "%s",' % args.name,
+           "};", ""]
+    return "\n".join(hh), "\n".join(cc), off
+
+
+def round_half_up(v):
+    return math.floor(v + 0.5)
+
+
+def vector_golden(face, gl, metrics, size, text):
+    """FreeType's own antialiased render of text at `size` px, placed with
+    the rules of vfont.c (pen advance = round(advance * size / upem),
+    baseline = ceil(ascender * size / upem)): the reference the vfont host
+    test compares nanosvg's render against. (gray rows, w, h, ox, oy)."""
+    import freetype
+    upem, asc, desc, gap = metrics
+    base = math.ceil(asc * size / upem)
+    line_h = base + math.ceil(-desc * size / upem) + round_half_up(gap * size / upem)
+    face.set_char_size(size * 64, 0, 72, 72)
+    flags = freetype.FT_LOAD_RENDER | freetype.FT_LOAD_NO_HINTING | freetype.FT_LOAD_TARGET_NORMAL
+    advance = {g.cp: g.advance for g in gl}
+    margin = 4
+    pen, placed = margin, []
+    for ch in text:
+        if ord(ch) not in advance:
+            die("--sample: U+%04X is not in the converted ranges" % ord(ch))
+        face.load_char(ord(ch), flags)
+        g = face.glyph
+        bm = g.bitmap
+        rows = [list(bm.buffer[r * bm.pitch:r * bm.pitch + bm.width]) for r in range(bm.rows)]
+        placed.append((pen + g.bitmap_left, margin + base - g.bitmap_top, rows))
+        pen += round_half_up(advance[ord(ch)] * size / upem)
+    w, h = pen + margin, line_h + 2 * margin
+    img = [[0] * w for _ in range(h)]
+    for x0, y0, rows in placed:
+        for r, row in enumerate(rows):
+            for c, v in enumerate(row):
+                x, y = x0 + c, y0 + r
+                if 0 <= x < w and 0 <= y < h:
+                    img[y][x] = max(img[y][x], v)
+    face.set_char_size(upem * 64, 0, 72, 72)
+    return img, w, h, margin, margin
+
+
+def write_vector_golden(args, face, gl, metrics, pdir):
+    size, text = args.golden, args.sample
+    img, w, h, ox, oy = vector_golden(face, gl, metrics, size, text)
+    path = os.path.join(pdir, "vf_%s_golden_%d.pgm" % (args.name, size))
+    with open(path, "w") as fh:
+        fh.write("P2\n# vfont-golden size %d\n# vfont-origin %d %d\n# vfont-text %s\n%d %d\n255\n" % (
+            size, ox, oy, text.encode("ascii", "backslashreplace").decode(), w, h))
+        for row in img:
+            fh.write(" ".join(str(v) for v in row) + "\n")
+    need_pillow()
+    from PIL import Image
+    z = 3
+    prev = Image.new("L", (w * z, h * z))
+    for y in range(h):
+        for x in range(w):
+            if img[y][x]:
+                prev.paste(img[y][x], (x * z, y * z, x * z + z, y * z + z))
+    prev.save(os.path.join(pdir, "vf_%s.png" % args.name))
+    return path
+
+
+def cmd_vector(args):
+    if not args.input.lower().endswith(VECTOR_OUTLINE_EXT):
+        die("vector needs an outline font (%s)" % " ".join(VECTOR_OUTLINE_EXT))
+    face = open_vector_face(args)
+    gl, missing = load_vector_glyphs(args, face)
+    metrics = vector_metrics(face)
+    fallback = vector_fallback(args, gl)
+    summary = ["%d glyphs, %d units per em, ascender %d, descender %d, line gap %d%s" % (
+        len(gl), metrics[0], metrics[1], metrics[2], metrics[3],
+        ", weight %g" % args.wght if args.wght is not None else "")]
+    hc = header_comment(args, args.input, summary)
+    hh, cc, path_bytes = vector_c_lines(args, hc, gl, metrics, fallback)
+    summary.append("Flash: paths %d B + glyph table %d B + source struct 28 B" % (path_bytes, 16 * len(gl)))
+    hc = header_comment(args, args.input, summary)
+    hh, cc, _ = vector_c_lines(args, hc, gl, metrics, fallback)
+    os.makedirs(args.out, exist_ok=True)
+    base = os.path.join(args.out, "vf_" + args.name)
+    write_text(base + ".h", hh)
+    write_text(base + ".c", cc)
+    print("vf_%s: %s" % (args.name, summary[0]))
+    print("   %s" % summary[1])
+    if missing:
+        print("   %d codepoints of the ranges are not in the font (skipped)" % missing)
+    print("   wrote %s.h/.c" % base)
+    if args.golden:
+        print("   golden %s" % write_vector_golden(args, face, gl, metrics, preview_dir(args)))
+
+
 def common_args(p, multi_input=False):
     if multi_input:
         p.add_argument("-i", "--input", required=True, action="append", help="source file (repeat, in codepoint order)")
@@ -1108,6 +1349,20 @@ def main():
     ps.add_argument("--height", type=int, help="scale every icon to this height (box filter), e.g. the font baseline")
     ps.add_argument("--first", type=parse_int, default=ICON_CP_FIRST,
                     help="codepoint of the first icon (default 0xE000, the private use area)")
+    pv = sub.add_parser("vector", help="TTF/OTF outlines -> vf_NAME.h/.c, SVG path source for lcd/vfont")
+    pv.add_argument("-i", "--input", required=True, help="outline font (TTF/OTF)")
+    pv.add_argument("-n", "--name", required=True, help="C name: vf_NAME")
+    pv.add_argument("-o", "--out", default=".", help="output directory (default: current)")
+    pv.add_argument("--preview-dir", help="preview directory (default: OUT/preview)")
+    pv.add_argument("--ranges", default="ascii", help="codepoints, as for font (default ascii)")
+    pv.add_argument("--wght", type=float, help="variable fonts: weight axis value, e.g. 700")
+    pv.add_argument("--fallback", type=parse_int,
+                    help="codepoint drawn for missing characters (default '?' if present; -1 for none)")
+    pv.add_argument("--golden", type=int, help="also write FreeType's render of --sample at this pixel size "
+                                               "(the vfont host test reference) and a preview PNG")
+    pv.add_argument("--sample", default=DEFAULT_SAMPLE, help="golden text (default: %r)" % DEFAULT_SAMPLE)
+    pv.add_argument("--license", help="license / attribution line copied into the output")
+    pv.add_argument("--vfont-include", default="hardware/drivers/lcd/vfont/structs_vfont.h")
     args = ap.parse_args()
     for path in (args.input if isinstance(args.input, list) else [args.input]):
         if not os.path.exists(path):
@@ -1120,6 +1375,8 @@ def main():
         if args.scale < 1:
             die("--scale must be >= 1")
         cmd_font(args)
+    elif args.cmd == "vector":
+        cmd_vector(args)
     elif args.cmd == "icons":
         if args.subpixel:
             die("icons are drawn on whole pixels: --subpixel is not supported")

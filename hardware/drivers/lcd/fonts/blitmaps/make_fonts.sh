@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# make_fonts.sh - regenerate every font in this folder with desktop/blitmap.sh.
+# make_fonts.sh - regenerate every font in this folder, and the vector fonts in
+# ../vector, with desktop/blitmap.sh.
 #
 #   hardware/drivers/lcd/fonts/blitmaps/make_fonts.sh [SOURCE_DIR]
 #
@@ -28,6 +29,8 @@ fetch "https://sourceforge.net/projects/terminus-font/files/terminus-font-4.49/t
 [ -s "$SRC/ter-u16n.bdf" ] || tar -xzf "$SRC/terminus.tar.gz" -C "$SRC" --strip-components=1 terminus-font-4.49.1/ter-u16n.bdf
 # Tamzen 5x9 (Tamsyn license: use, copy, modify, distribute).
 fetch "https://raw.githubusercontent.com/sunaku/tamzen-font/master/bdf/Tamzen5x9r.bdf" Tamzen5x9r.bdf
+# Orbitron variable font (SIL OFL 1.1, Reserved Font Name "Orbitron"), for the vector display font.
+fetch "https://raw.githubusercontent.com/google/fonts/main/ofl/orbitron/Orbitron%5Bwght%5D.ttf" Orbitron-wght.ttf
 
 cd "$HERE"
 PANGRAM="The quick brown fox jumps over the lazy dog."
@@ -66,3 +69,11 @@ done
 "$TOOL" font -i "$SRC/Tamzen5x9r.bdf" --subpixel --ranges ascii -n micro_sp_5x9 \
     --preview-text "$PANGRAM 0123456789" \
     --license "Tamzen 5x9 (from Tamsyn), Tamsyn license (LICENSES/tamzen.txt)"
+
+# Vector display font: Orbitron outlines at weight 700 as SVG paths, rasterized
+# on the device by lcd/vfont at the size a screen asks for. Named vf_display:
+# the OFL reserves the name "Orbitron" for the unmodified font. The golden is
+# FreeType's 24 px render, which the vfont host test compares nanosvg against.
+"$TOOL" vector -i "$SRC/Orbitron-wght.ttf" --wght 700 --ranges ascii -n display -o ../vector \
+    --golden 24 --sample "OIRIA 12:34 Ag?" \
+    --license "Derived from Orbitron by Matt McInerney / The Orbitron Project Authors, SIL OFL 1.1 (../vector/LICENSES/orbitron-OFL.txt)"

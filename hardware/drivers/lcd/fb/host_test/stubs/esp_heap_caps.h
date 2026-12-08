@@ -12,5 +12,10 @@ static inline void* heap_caps_aligned_alloc(size_t al, size_t sz, unsigned caps)
     if (host_fail_alloc_at && ++host_alloc_calls == host_fail_alloc_at) return NULL;
     return aligned_alloc(al, (sz + al - 1) / al * al);
 }
-static inline void* heap_caps_malloc(size_t sz, unsigned caps) { (void)caps; return malloc(sz); }
+static inline void* heap_caps_malloc(size_t sz, unsigned caps)
+{
+    (void)caps;
+    if (host_fail_alloc_at && ++host_alloc_calls == host_fail_alloc_at) return NULL;
+    return malloc(sz);
+}
 static inline void heap_caps_free(void* p) { free(p); }

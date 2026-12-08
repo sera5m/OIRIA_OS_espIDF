@@ -14,6 +14,9 @@ rebuilds every font here.
 | bm_ter_8x16 | Terminus Font 4.49.1 (ter-u16n.bdf) by Dimitar Zhekov | SIL OFL 1.1, Reserved Font Name "Terminus Font" | terminus-OFL.txt |
 | bm_micro_sp_5x9 | Tamzen 5x9 (Tamzen5x9r.bdf), fork of Tamsyn by Scott Fial | Tamsyn license (use, copy, modify, distribute) | tamzen.txt |
 
+Vector fonts (`../../vector/`, SVG path sources for `lcd/vfont`) have their
+own table and license files in `../../vector/LICENSES/`.
+
 Naming rules that come from these licenses:
 
 - Terminus: a modified version may not use the Reserved Font Name. The

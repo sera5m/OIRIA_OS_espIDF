@@ -86,6 +86,10 @@ idf_component_register(
         "../hardware/drivers/lcd/fonts/blitmaps/bm_dejavu_mono_16.c"
         "../hardware/drivers/lcd/fonts/blitmaps/bm_ter_8x16.c"
         "../hardware/drivers/lcd/fonts/blitmaps/bm_micro_sp_5x9.c"
+        # vector fonts: SVG-path sources rasterized to blitmap fonts at run
+        # time through nanosvg (hardware/drivers/lcd/vfont/vfont_notes.md)
+        "../hardware/drivers/lcd/vfont/vfont.c"
+        "../hardware/drivers/lcd/fonts/vector/vf_display.c"
         "../hardware/drivers/encoders/ky040_driver.cpp"
         "../hardware/drivers/generic/button_driver.cpp"
         "../os_code/middle_layer/input/input_handler.cpp"
