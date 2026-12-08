@@ -74,6 +74,8 @@
  #include "class/hid/hid.h"
  //i don't give a fuck i'll just include every single thing. get fucked retards
 
+#include "boot_ui.h"
+
 static const char* TAG = "BOOT";
 
 
@@ -251,6 +253,8 @@ sdmmc_card_t *card = nullptr;
         {
             uint8_t addr = (n << 4) | v;
 
+            boot_ui_scan_addr(addr);   // live dual-output address
+
             uint16_t color = 0x08F1; // red = no device (default)
 
             if (addr >= 0x08 && addr <= 0x77)
@@ -261,6 +265,9 @@ sdmmc_card_t *card = nullptr;
                 {
                     color = 0x02FF; // green = device found
                     ESP_LOGI(TAG, "✓ Found device at 0x%02X", addr);
+                    char line[40];
+                    snprintf(line, sizeof(line), "0x%02X  found  OK", addr);
+                    boot_ui_device_line(line);
                 }
             }
             // else: addresses outside official I2C range stay red (no device)
@@ -288,6 +295,7 @@ sdmmc_card_t *card = nullptr;
    //i2c_del_master_bus(bus); //oop had this enabled, why did i do that! how silly
 	fb_clear(0x0000);
 	 refreshScreen();
+    boot_ui_stage("[I2C PERIPHERALS]", "scan complete", true);
     ESP_LOGI(TAG, "I2C scan complete");
     return ESP_OK;
 }
