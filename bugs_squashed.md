@@ -58,3 +58,12 @@ One sentence per bug, newest at the bottom. Format: date, commit, what was wrong
 - 85535b8: `fb_rect` and `fb_rect_border` clamped to the screen before drawing the border, so off-screen borders were drawn along the screen edge.
 - 85535b8: `WindowAndUpdateInterval` called `WinDraw` directly from outside the frame.
 - 85535b8: The readme said `raise_to_front` used layer 255, which is reserved for the OS.
+
+## 2026-12-08 — text and blitmap fonts (5b73727)
+- 5b73727: `'|'`, `'}'` and `'~'` read past the end of the 92-glyph 6x8 font table.
+- 5b73727: The 8x16 font was read with the 6x8 stride and only 8 rows, so every 8x16 glyph drew garbage.
+- 5b73727: The 8x8 digits font is stored row by row but was read as columns, so digits were drawn transposed.
+- 5b73727: Glyph bits were tested with `1 << row` on a byte, so rows 8 and up of taller fonts were never drawn.
+- 5b73727: Layout widths were `strlen * cell width`, wrong for any font that isn't 6 px monospace and for UTF-8.
+- 5b73727: `fb_draw_ptext` had its own copy of the renderer with the same font bugs.
+- 5b73727: `fb_draw_text` accepted `drawblocksforbackground` and ignored it.
