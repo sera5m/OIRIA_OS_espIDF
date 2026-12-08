@@ -3,6 +3,7 @@
  * fb_notes.md and hardware/drivers/lcd/blitmap/blitmap_notes.md. */
 #include "fb_draw.h"
 #include "fb_draw_internal.h"
+#include "hardware/drivers/abstraction_layers/al_scr.h"
 
 #include <string.h>
 #include "esp_log.h"
@@ -26,12 +27,15 @@ static const char* TAG = "fb_text";
 static fb_text_cfg_t s_cfg = FB_TEXT_CFG_DEFAULT;
 
 /* Channel lit by each stripe position (left to right), per stripe order. */
-static const uint16_t k_stripe_mask[FB_SUBPIXEL_ORDER_COUNT][FB_TEXT_SUBPIXELS] = {
-    [FB_SUBPIXEL_RGB] = { RGB565_R_MASK, RGB565_G_MASK, RGB565_B_MASK },
-    [FB_SUBPIXEL_BGR] = { RGB565_B_MASK, RGB565_G_MASK, RGB565_R_MASK },
+/* Indexed by subpixel_order_t. NONE has no stripes; it never gets here
+   because pick_mode() draws subpixel fonts as full pixels then. */
+static const uint16_t k_stripe_mask[SUBPIXEL_ORDER_COUNT][FB_TEXT_SUBPIXELS] = {
+    [SUBPIXEL_ORDER_NONE] = { 0, 0, 0 },
+    [SUBPIXEL_ORDER_RGB]  = { RGB565_R_MASK, RGB565_G_MASK, RGB565_B_MASK },
+    [SUBPIXEL_ORDER_BGR]  = { RGB565_B_MASK, RGB565_G_MASK, RGB565_R_MASK },
 };
-_Static_assert(sizeof(k_stripe_mask) / sizeof(k_stripe_mask[0]) == FB_SUBPIXEL_ORDER_COUNT,
-               "one stripe table per fb_subpixel_order_t");
+_Static_assert(sizeof(k_stripe_mask) / sizeof(k_stripe_mask[0]) == SUBPIXEL_ORDER_COUNT,
+               "one stripe table per subpixel_order_t");
 
 static inline int floor_div(int a, int b)
 {
@@ -53,14 +57,6 @@ static inline int floor_mod(int a, int b)
 esp_err_t fb_text_set_cfg(const fb_text_cfg_t* cfg)
 {
     if (!cfg) return ESP_ERR_INVALID_ARG;
-    switch (cfg->subpixel_order) {
-        case FB_SUBPIXEL_RGB:
-        case FB_SUBPIXEL_BGR:
-            break;
-        default:
-            ESP_LOGE(TAG, "subpixel order %d not known", (int)cfg->subpixel_order);
-            return ESP_ERR_INVALID_ARG;
-    }
     if (cfg->fast_row_max_w > FB_TEXT_FAST_ROW_LIMIT) {
         ESP_LOGE(TAG, "fast_row_max_w %u > %d", (unsigned)cfg->fast_row_max_w, FB_TEXT_FAST_ROW_LIMIT);
         return ESP_ERR_INVALID_ARG;
@@ -132,16 +128,34 @@ typedef struct {
     uint16_t color_host;
     uint16_t color_fb;
     fb_glyph_mode_t mode;
+    subpixel_order_t order;   /* from the panel, via al_scr; read once per call */
     bool any;                 /* something was placed: the box below is valid */
     int bx0, by0, bx1, by1;   /* union of placed boxes, screen, inclusive */
 } text_ctx_t;
 
-static esp_err_t pick_mode(uint8_t bpp, uint8_t flags, uint8_t angle, fb_glyph_mode_t* out)
+/* True when subpixel data can be laid across the panel's stripes: the
+   panel has stripes in a known order and the text runs along screen x.
+   At 90/270 the text runs along y, across the stripes instead of along
+   them, and the stripes cannot be split that way. */
+static bool subpixel_across(subpixel_order_t order, uint8_t angle)
+{
+    switch (order) {
+        case SUBPIXEL_ORDER_RGB:
+        case SUBPIXEL_ORDER_BGR:
+            return fb_text_axes(angle).ax != 0;
+        case SUBPIXEL_ORDER_NONE:
+            return false;
+        default:
+            ESP_LOGE(TAG, "subpixel order %d not known", (int)order);
+            return false;
+    }
+}
+
+static esp_err_t pick_mode(const text_ctx_t* c, uint8_t bpp, uint8_t flags, fb_glyph_mode_t* out)
 {
     if (flags & BLITMAP_FLAG_SUBPIXEL) {
-        /* Across the stripes only when the text runs along screen x;
-           at 90/270 every subpixel is drawn as one whole pixel. */
-        *out = fb_text_axes(angle).ax != 0 ? FB_GLYPH_MODE_SUBPIXEL : FB_GLYPH_MODE_MONO;
+        /* Otherwise every subpixel is drawn as one whole pixel. */
+        *out = subpixel_across(c->order, c->angle) ? FB_GLYPH_MODE_SUBPIXEL : FB_GLYPH_MODE_MONO;
         return ESP_OK;
     }
     switch ((blitmap_bpp_t)bpp) {
@@ -168,6 +182,7 @@ static void ctx_init(text_ctx_t* c, uint8_t angle, int x, int y, uint8_t size, u
     c->ax = fb_text_axes(angle);
     c->color_host = color;
     c->color_fb = lcd_color(color);
+    c->order = screen_get_subpixel_order();
 }
 
 /* Screen box of the text-space rect [gx, gx + gw) x [gy, gy + gh). In
@@ -336,7 +351,7 @@ static void draw_aa(const text_ctx_t* c, const blitmap_view_t* v, int gx, int gy
    configured stripe order puts there. */
 static void draw_subpixel(const text_ctx_t* c, const blitmap_view_t* v, int gu, int gy)
 {
-    const uint16_t* stripe = k_stripe_mask[s_cfg.subpixel_order];
+    const uint16_t* stripe = k_stripe_mask[c->order];
     const int dir = c->ax.ax > 0 ? 1 : -1;
     const int s_origin = FB_TEXT_SUBPIXELS * c->x + (dir > 0 ? 0 : FB_TEXT_SUBPIXELS - 1);
     for (int r = 0; r < v->h; ++r) {
@@ -489,7 +504,7 @@ esp_err_t fb_draw_text_n(uint8_t angle, int x, int y, const char* str, size_t le
 
     text_ctx_t c;
     ctx_init(&c, angle, x, y, size, color);
-    err = pick_mode(fdat.bm->bpp, fdat.bm->flags, angle, &c.mode);
+    err = pick_mode(&c, fdat.bm->bpp, fdat.bm->flags, &c.mode);
     if (err != ESP_OK) return err;
     if (drawblocksforbackground)
         err = draw_background_cells(&c, fdat.bm, str, len, lcd_color(blockBackground_color));
@@ -523,7 +538,7 @@ esp_err_t fb_draw_blitmap_image(int x, int y, const blitmap_image_t* img,
     if (err != ESP_OK) return err;
     text_ctx_t c;
     ctx_init(&c, angle, x, y, size, color);
-    err = pick_mode(img->bpp, img->flags, angle, &c.mode);
+    err = pick_mode(&c, img->bpp, img->flags, &c.mode);
     if (err != ESP_OK) return err;
     blitmap_view_t v;
     err = blitmap_image_view(img, &v);
@@ -542,7 +557,7 @@ int fb_text_width(fontdata fdat, uint8_t angle, const char* str, size_t len)
     if (!fdat.bm || !str || blitmap_font_header_check(fdat.bm) != ESP_OK) return 0;
     text_ctx_t c;
     ctx_init(&c, angle, 0, 0, 1, 0);
-    if (pick_mode(fdat.bm->bpp, fdat.bm->flags, angle, &c.mode) != ESP_OK) return 0;
+    if (pick_mode(&c, fdat.bm->bpp, fdat.bm->flags, &c.mode) != ESP_OK) return 0;
     glyph_iter_t it = { fdat.bm, str, str + len, 0 };
     blitmap_view_t v;
     int pen = 0;
@@ -562,6 +577,6 @@ int fb_font_cell_w(fontdata fdat, uint8_t angle)
     if (!fdat.bm) return 0;
     text_ctx_t c;
     ctx_init(&c, angle, 0, 0, 1, 0);
-    if (pick_mode(fdat.bm->bpp, fdat.bm->flags, angle, &c.mode) != ESP_OK) return 0;
+    if (pick_mode(&c, fdat.bm->bpp, fdat.bm->flags, &c.mode) != ESP_OK) return 0;
     return units_to_px(&c, fdat.bm->cell_w);
 }

@@ -47,3 +47,10 @@ The new path avoids 1 to 3: staging buffers are internal and allocated once, the
 ## Verification
 
 `clang -fsyntax-only` with stub IDF headers (no new errors in any changed file compared with the previous commit). Not built with ESP-IDF. Not run on hardware; see `ashtodo.md` for the first-run checklist.
+
+
+December 08, 2026, 16:05 CST
+
+Goal: the panel's subpixel stripe order in the panel config.
+
+Changes: `st7789v2_cfg_t.subpixel_order` (`subpixel_order_t`), default `SUBPIXEL_ORDER_RGB`, unverified: MADCTL 0x00 sets the RGB order in memory, not on the glass (ashtodo.md). `st7789v2_configure()` rejects values out of range. `st7789v2_get_subpixel_order()` returns it; al_scr exposes it as `screen_get_subpixel_order()`. To change it after the test pattern, edit `st7789v2_cfg_default` in `st7789v2.c`.

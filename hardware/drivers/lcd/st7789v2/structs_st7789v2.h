@@ -5,6 +5,7 @@
 #include "driver/gpio.h"
 #include "driver/spi_master.h"
 #include "enums_st7789v2.h"
+#include "hardware/drivers/abstraction_layers/enums_subpixel.h"
 
 typedef struct {
     spi_host_device_t host;
@@ -19,6 +20,13 @@ typedef struct {
     uint8_t  staging_count;
     st7789v2_byte_order_t byte_order;
     uint8_t  madctl;
+    /* Physical order of the R, G, B stripes inside one pixel, left to right
+       along framebuffer x, for subpixel text. Read through al_scr:
+       screen_get_subpixel_order(). Default SUBPIXEL_ORDER_RGB: unverified,
+       MADCTL 0x00 only sets the RGB order in memory, not on the glass.
+       SUBPIXEL_ORDER_NONE: subpixel fonts draw one full pixel per subpixel.
+       See ashtodo.md (subpixel test pattern). */
+    subpixel_order_t subpixel_order;
     uint16_t reset_low_ms, reset_wait_ms, swreset_wait_ms, slpout_wait_ms,
              invon_wait_ms, dispon_wait_ms;
     uint16_t clear_color;             /* GRAM fill before DISPON, as stored (black = 0) */

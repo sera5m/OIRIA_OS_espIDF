@@ -14,6 +14,7 @@
 #include <stdint.h>
 #include "esp_err.h"
 #include "hardware/drivers/lcd/fb/structs_fb.h"
+#include "hardware/drivers/abstraction_layers/enums_subpixel.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -46,6 +47,9 @@ typedef struct
     /* Optional. Apply generic properties. Called by screen_set_config(),
        and by screen_set_driver() when this driver is selected. */
     esp_err_t (*set_config)(const ScreenConfig* config);
+    /* Optional. Physical stripe order of this panel, for subpixel text.
+       NULL means SUBPIXEL_ORDER_NONE (no stripes). */
+    subpixel_order_t (*get_subpixel_order)(void);
 } ScreenDriver;
 
 extern const ScreenConfig screen_cfg_default;   /* allow_overclock = false */
@@ -62,6 +66,11 @@ const ScreenDriver* screen_get_driver(void);
    Until the first call, a driver uses its own config (st7789v2_cfg_default). */
 esp_err_t screen_set_config(const ScreenConfig* config);
 const ScreenConfig* screen_get_config(void);
+
+/* Stripe order of the selected panel (ScreenDriver.get_subpixel_order).
+   SUBPIXEL_ORDER_NONE when no screen is selected or the driver has no
+   getter. The text renderer (fb_text.c) reads this on every text call. */
+subpixel_order_t screen_get_subpixel_order(void);
 /* Init the selected panel. */
 esp_err_t screen_init(void);
 

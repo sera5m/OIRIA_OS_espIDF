@@ -67,6 +67,7 @@ const ScreenDriver onboard_screen_driver = {
     .init   = st7789v2_init,
     .send   = st7789v2_send_runs,
     .set_config = st7789v2_apply_screen_config,
+    .get_subpixel_order = st7789v2_get_subpixel_order,
 };
 
 const ScreenDriver external_screen_driver = {
@@ -121,6 +122,19 @@ const ScreenConfig* screen_get_config(void)
 const ScreenDriver* screen_get_driver(void)
 {
     return active_driver;
+}
+
+subpixel_order_t screen_get_subpixel_order(void)
+{
+    /* No fallback to the onboard panel here: without a selected screen the
+       framebuffer is not sent anywhere, and NONE draws full pixels. */
+    if (!active_driver || !active_driver->get_subpixel_order) return SUBPIXEL_ORDER_NONE;
+    const subpixel_order_t order = active_driver->get_subpixel_order();
+    if ((unsigned)order >= SUBPIXEL_ORDER_COUNT) {
+        ESP_LOGE(TAG, "%s: subpixel order %d not known", active_driver->name, (int)order);
+        return SUBPIXEL_ORDER_NONE;
+    }
+    return order;
 }
 
 esp_err_t screen_init(void)

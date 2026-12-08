@@ -20,3 +20,17 @@ Changes:
 - Onboard driver = st7789v2. External driver = CRT: `select()` turns the swap off, `send` passes the front buffer to `crt_rm_present(front)`.
 
 Why: the old table pushed the framebuffer itself, so each panel driver had its own copy of the buffers and dirty tracking. Now only the send differs per panel.
+
+
+December 08, 2026, 16:05 CST
+
+Goal: a generic way for the text renderer to learn the panel's subpixel stripe order.
+
+Changes:
+- `enums_subpixel.h` (new): `subpixel_order_t` { SUBPIXEL_ORDER_NONE, SUBPIXEL_ORDER_RGB, SUBPIXEL_ORDER_BGR, SUBPIXEL_ORDER_COUNT }. NONE: no color stripes or unknown; subpixel fonts draw full pixels.
+- `ScreenDriver` gets an optional `get_subpixel_order()`. The onboard driver (ST7789V2) returns `st7789v2_get_subpixel_order()` = `cfg.subpixel_order`. The CRT driver leaves it NULL.
+- `screen_get_subpixel_order()`: the selected driver's value; NONE when no screen is selected, the driver has no getter, or the value is out of range (logged).
+
+Why: the renderer should not keep its own copy of a panel property.
+
+Verification: `host_test/test_alscr_subpixel.c` (stubbed drivers): nothing selected, RGB, BGR, NONE from the panel, bad value, CRT, detached. 10 checks pass under ASan/UBSan; making the no-driver case return RGB fails 3.

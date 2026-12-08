@@ -35,6 +35,9 @@ const st7789v2_cfg_t* st7789v2_get_cfg(void);
 esp_err_t st7789v2_set_allow_overclock(bool allow);
 bool      st7789v2_get_allow_overclock(void);
 
+/* cfg.subpixel_order. al_scr exposes it as screen_get_subpixel_order(). */
+subpixel_order_t st7789v2_get_subpixel_order(void);
+
 /* GPIO, SPI bus (if not already up), device, DMA staging. Idempotent. */
 esp_err_t st7789v2_attach(void);
 esp_err_t st7789v2_detach(void);

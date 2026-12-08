@@ -61,6 +61,7 @@ const st7789v2_cfg_t st7789v2_cfg_default = {
     .staging_count = 2,                  /* ping-pong: gather one while the other is on the wire */
     .byte_order    = ST7789V2_BYTE_ORDER_BIG_ENDIAN,   /* current behavior; LE is untested */
     .madctl        = 0x00,               /* portrait, RGB order, no mirroring */
+    .subpixel_order = SUBPIXEL_ORDER_RGB, /* unverified physical stripe order (see structs_st7789v2.h) */
     .reset_low_ms    = 20,               /* datasheet min 10 us; 20 ms as before */
     .reset_wait_ms   = 120,              /* datasheet: 120 ms after reset before SLPOUT */
     .swreset_wait_ms = 150,              /* datasheet min 120 ms after SWRESET; 150 as before */
@@ -123,6 +124,7 @@ esp_err_t st7789v2_configure(const st7789v2_cfg_t* c)
     if (s_io.open) return ESP_ERR_INVALID_STATE;
     if (c) {
         if ((unsigned)c->byte_order >= ST7789V2_BYTE_ORDER_COUNT) return ESP_ERR_INVALID_ARG;
+        if ((unsigned)c->subpixel_order >= SUBPIXEL_ORDER_COUNT) return ESP_ERR_INVALID_ARG;
         s_cfg = *c;
         s_cfg_set = true;
     } else {
@@ -171,6 +173,12 @@ esp_err_t st7789v2_set_allow_overclock(bool allow)
 bool st7789v2_get_allow_overclock(void)
 {
     return overclock_allowed();
+}
+
+/* ScreenDriver.get_subpixel_order (al_scr). */
+subpixel_order_t st7789v2_get_subpixel_order(void)
+{
+    return cfg()->subpixel_order;
 }
 
 esp_err_t st7789v2_attach(void)

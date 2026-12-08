@@ -116,3 +116,17 @@ Step 2 plan: a layout layer above `glyph_next` (wrap, alignment, line breaks, co
 Why: the old renderer read three font formats with one loop and got two of them wrong (see bugs_squashed.md), and only did ASCII.
 
 Verification: `blitmap/host_test/test_blitmap_host.c` (see blitmap_notes.md) and `host_test/test_fb_host.c` pass under ASan/UBSan with the byte swap on and off; compose and tile tests still pass. Not built with ESP-IDF, not run on hardware.
+
+
+December 08, 2026, 16:05 CST
+
+Goal: the subpixel stripe order is a property of the panel, not a renderer setting. Check that the subpixel path is right.
+
+Changes:
+- Removed `fb_text_cfg_t.subpixel_order` and `fb_subpixel_order_t`. `fb_text_cfg_t` keeps `fast_row_max_w`. The enum is now `subpixel_order_t` in `hardware/drivers/abstraction_layers/enums_subpixel.h` (NONE, RGB, BGR).
+- `fb_text.c` reads `screen_get_subpixel_order()` once per text call (`ctx_init`) and keeps it in its draw context. Subpixel fonts are drawn stripe by stripe only when the order is RGB or BGR and the text runs along screen x (angle 0/180). With NONE, an unknown value, or at 90/270 they are drawn one full pixel per subpixel. Measuring (`fb_text_width`, `fb_font_cell_w`) uses the same rule.
+- 90/270: kept full-pixel. The panel's stripes are vertical columns side by side along x. At 90/270 the text runs along y, so consecutive subpixels of the text would fall on different rows, and a pixel cannot be split into rows of stripes. Splitting along y would only work on a panel with horizontal stripes.
+
+Why: the user wants the driver to say what the panel is; the CRT has no color stripes.
+
+Verification: `blitmap/host_test/test_blitmap_host.c` now tests RGB, BGR and NONE for the micro font (golden, all angles, sizes 1-3, clip box and mask), and has a hand-built 4-subpixel glyph checked against absolute stripe positions from the left screen edge, on a gray background with magenta ink (checks that only the stripe's channel changes), plus measuring and an unknown order value. 4555 checks pass under ASan/UBSan with the byte swap on and off. Mutations caught: BGR table equal to RGB, order ignored, NONE drawing stripes, 180 origin off by 2 stripes, OR instead of replacing the stripe, size ignored. Not built with ESP-IDF, not run on hardware.

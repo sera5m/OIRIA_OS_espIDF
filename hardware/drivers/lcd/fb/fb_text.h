@@ -56,7 +56,8 @@ esp_err_t fb_draw_blitmap_image(int x, int y, const blitmap_image_t* img,
 
 /* Advance of len bytes of str in screen pixels along the text direction,
    at size 1 (multiply by size). Subpixel fonts are 3 times narrower at
-   angle 0/180 than at 90/270. Returns 0 for a NULL font or string. */
+   angle 0/180 than at 90/270, and also at 0/180 when the panel reports
+   SUBPIXEL_ORDER_NONE. Returns 0 for a NULL font or string. */
 int fb_text_width(fontdata fdat, uint8_t angle, const char* str, size_t len);
 
 /* Line height and nominal cell width (widest advance) in screen pixels at
@@ -79,8 +80,9 @@ fb_text_axes_t fb_text_axes(uint8_t angle);
 bool fb_text_rect_aabb(uint8_t angle, int x, int y, int gx, int gy, int gw, int gh,
                        uint8_t size, int* x0, int* y0, int* x1, int* y1);
 
-/* Renderer configuration (subpixel stripe order). The drawing task owns
-   it, like the clip region. */
+/* Renderer configuration (structs_fb_text.h). The drawing task owns it,
+   like the clip region. The subpixel stripe order is not set here: it
+   comes from the panel through screen_get_subpixel_order() (al_scr). */
 esp_err_t fb_text_set_cfg(const fb_text_cfg_t* cfg);
 fb_text_cfg_t fb_text_get_cfg(void);
 

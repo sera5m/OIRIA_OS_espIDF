@@ -2,7 +2,7 @@
 // From the repo root:
 //   (one line) cc -std=gnu11 -O1 -g -Wall -Wextra -fsanitize=address,undefined,alignment
 //      -fno-sanitize-recover=all -Ihardware/drivers/lcd/fb/host_test/stubs -I.
-//      hardware/drivers/lcd/fb/host_test/test_fb_host.c hardware/drivers/lcd/fb/fb_core.c
+//      hardware/drivers/lcd/fb/host_test/test_fb_host.c hardware/drivers/lcd/fb/host_test/stubs/al_scr_host_stub.c hardware/drivers/lcd/fb/fb_core.c
 //      hardware/drivers/lcd/fb/fb_draw.c hardware/drivers/lcd/fb/fb_text.c
 //      hardware/drivers/lcd/fb/lcd_color.c hardware/drivers/lcd/blitmap/blitmap.c -o /tmp/fb_test && /tmp/fb_test
 // Exit code 0 when every check passes. The FreeRTOS/IDF headers are

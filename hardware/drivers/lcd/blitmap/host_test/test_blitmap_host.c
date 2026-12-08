@@ -15,7 +15,11 @@
 //     equals the golden .ppm that desktop/blitmap.sh rendered from its own
 //     unpacked glyphs (fonts/blitmaps/preview/*_sample.ppm);
 //   - the same string at all 4 angles, sizes 1-3 and partly off screen equals
-//     the golden transformed by this file (subpixel fonts: both stripe orders);
+//     the golden transformed by this file (subpixel fonts: panel orders
+//     RGB, BGR, NONE);
+//   - a hand-built 4-subpixel glyph against absolute stripe positions, with
+//     colored ink on a colored background (only the stripe's channel
+//     changes); full-pixel fallback for NONE and unknown orders; measuring;
 //   - with a random clip box and mask, output = expected AND clip, nothing
 //     outside the clip is written;
 //   - every changed pixel is inside the dirty runs (fb_present_sync sink);
@@ -24,6 +28,7 @@
 #include "hardware/drivers/lcd/fb/fb_core.h"
 #include "hardware/drivers/lcd/fb/fb_draw.h"
 #include "hardware/drivers/lcd/blitmap/blitmap.h"
+#include "hardware/drivers/abstraction_layers/enums_subpixel.h"
 #include "hardware/drivers/lcd/fonts/blitmaps/bm_avr_classic_6x8.h"
 #include "hardware/drivers/lcd/fonts/blitmaps/bm_avr_classic_8x16.h"
 #include "hardware/drivers/lcd/fonts/blitmaps/bm_digits_8x8.h"
@@ -40,6 +45,14 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+
+/* Stands in for al_scr's screen_get_subpixel_order(): the order the
+   "selected panel" reports. al_scr itself is not linked here. */
+static subpixel_order_t host_screen_order = SUBPIXEL_ORDER_RGB;
+subpixel_order_t screen_get_subpixel_order(void)
+{
+    return host_screen_order;
+}
 
 int host_log_errors = 0;
 int host_fail_alloc_at = 0;
@@ -172,9 +185,15 @@ static int fdiv(int a, int b) { int q = a / b; if ((a % b) && ((a < 0) != (b < 0
 static int fmod3(int a) { int m = a % 3; return m < 0 ? m + 3 : m; }
 
 /* One subpixel unit u (relative to the pen) on row r, angle 0/180. */
-static void exp_unit_sp(int x0, int y0, uint8_t angle, int size, int u, int r, fb_subpixel_order_t order)
+static void exp_unit_sp(int x0, int y0, uint8_t angle, int size, int u, int r, subpixel_order_t order)
 {
-    static const uint16_t stripes[2][3] = { { R5, G6, B5 }, { B5, G6, R5 } };
+    /* Stripe lit at screen position 0, 1, 2 of a pixel (left to right).
+       Same as fb_text.c k_stripe_mask, written out separately here. */
+    static const uint16_t stripes[SUBPIXEL_ORDER_COUNT][3] = {
+        [SUBPIXEL_ORDER_NONE] = { 0, 0, 0 },
+        [SUBPIXEL_ORDER_RGB]  = { R5, G6, B5 },
+        [SUBPIXEL_ORDER_BGR]  = { B5, G6, R5 },
+    };
     const fb_text_axes_t a = fb_text_axes(angle);
     const int dir = a.ax > 0 ? 1 : -1;
     for (int k = 0; k < size; ++k)
@@ -188,11 +207,13 @@ static bool is_subpixel(const fontdata* fd) { return (fd->bm->flags & BLITMAP_FL
 
 /* Expected screen for the golden drawn at origin (x0, y0). */
 static void exp_from_golden(const golden_t* g, const fontdata* fd, int x0, int y0,
-                            uint8_t angle, int size, fb_subpixel_order_t order)
+                            uint8_t angle, int size, subpixel_order_t order)
 {
     exp_clear();
     const bool sp = is_subpixel(fd);
-    const bool along = fb_text_axes(angle).ax != 0;
+    /* Stripes only when the panel has them and the text runs along x. */
+    const bool across = fb_text_axes(angle).ax != 0 &&
+                        (order == SUBPIXEL_ORDER_RGB || order == SUBPIXEL_ORDER_BGR);
     for (int y = 0; y < g->h; ++y)
         for (int x = 0; x < g->w; ++x) {
             const uint8_t* p = &g->rgb[((size_t)y * g->w + x) * 3];
@@ -203,7 +224,7 @@ static void exp_from_golden(const golden_t* g, const fontdata* fd, int x0, int y
             for (int c = 0; c < 3; ++c) {
                 if (!p[c]) continue;
                 const int u = 3 * (x - g->ox) + c;   /* subpixel unit from the pen */
-                if (along) exp_unit_sp(x0, y0, angle, size, u, y - g->oy, order);
+                if (across) exp_unit_sp(x0, y0, angle, size, u, y - g->oy, order);
                 else       exp_unit_px(x0, y0, angle, size, u, y - g->oy, WHITE);
             }
         }
@@ -277,13 +298,13 @@ static void test_golden_angle0(const font_case_t* fc, const golden_t* g)
     fb_reset();
     const int x0 = 4 + g->ox, y0 = 10 + g->oy;
     CHECK(fb_draw_text(0, x0, y0, g->text, WHITE, 1, 0, false, 0, 0, *fc->fd) == ESP_OK);
-    exp_from_golden(g, fc->fd, x0, y0, 0, 1, FB_SUBPIXEL_RGB);
+    exp_from_golden(g, fc->fd, x0, y0, 0, 1, SUBPIXEL_ORDER_RGB);
     CHECK(diff_count(fc->fd->bm->name) == 0);
     CHECK(dirty_ok());
 }
 
 static void one_transform(const font_case_t* fc, const golden_t* g, uint8_t angle, int size,
-                          int x0, int y0, fb_subpixel_order_t order)
+                          int x0, int y0, subpixel_order_t order)
 {
     fb_reset();
     CHECK(fb_draw_text(angle, x0, y0, g->text, WHITE, (uint8_t)size, 0, false, 0, 0, *fc->fd) == ESP_OK);
@@ -295,25 +316,28 @@ static void one_transform(const font_case_t* fc, const golden_t* g, uint8_t angl
     CHECK(dirty_ok());
 }
 
+/* Orders the panel can report. */
+static const subpixel_order_t k_orders[] = {
+    SUBPIXEL_ORDER_RGB, SUBPIXEL_ORDER_BGR, SUBPIXEL_ORDER_NONE,
+};
+#define ORDER_CASES ((int)(sizeof(k_orders) / sizeof(k_orders[0])))
+
 static void test_transforms(const font_case_t* fc, const golden_t* g)
 {
     static const uint8_t angles[4] = { 0, 4, 8, 12 };
-    const int orders = is_subpixel(fc->fd) ? 2 : 1;
+    const int orders = is_subpixel(fc->fd) ? ORDER_CASES : 1;
     for (int o = 0; o < orders; ++o) {
-        fb_text_cfg_t cfg = FB_TEXT_CFG_DEFAULT;
-        cfg.subpixel_order = (fb_subpixel_order_t)o;
-        CHECK(fb_text_set_cfg(&cfg) == ESP_OK);
+        host_screen_order = k_orders[o];
         for (int ai = 0; ai < 4; ++ai)
             for (int size = 1; size <= 3; ++size) {
-                one_transform(fc, g, angles[ai], size, 120, 140, (fb_subpixel_order_t)o);
+                one_transform(fc, g, angles[ai], size, 120, 140, k_orders[o]);
                 /* random origins, often partly off screen */
                 for (int k = 0; k < 3; ++k)
                     one_transform(fc, g, angles[ai], size, (int)(rnd() % 300) - 30,
-                                  (int)(rnd() % 340) - 30, (fb_subpixel_order_t)o);
+                                  (int)(rnd() % 340) - 30, k_orders[o]);
             }
     }
-    const fb_text_cfg_t def = FB_TEXT_CFG_DEFAULT;
-    CHECK(fb_text_set_cfg(&def) == ESP_OK);
+    host_screen_order = SUBPIXEL_ORDER_RGB;
 }
 
 static uint8_t clip_mask[SCREEN_H * FB_CLIP_MASK_STRIDE];
@@ -334,9 +358,10 @@ static bool in_clip(const fb_clip_t* c, int x, int y)
     return !c->mask || ((c->mask[y * FB_CLIP_MASK_STRIDE + (x >> 3)] >> (x & 7)) & 1);
 }
 
-static void test_clip(const font_case_t* fc, const golden_t* g)
+static void test_clip(const font_case_t* fc, const golden_t* g, subpixel_order_t order)
 {
     static const uint8_t angles[4] = { 0, 4, 8, 12 };
+    host_screen_order = order;
     for (int k = 0; k < 8; ++k) {
         fb_clip_t c;
         random_clip(&c);
@@ -347,7 +372,7 @@ static void test_clip(const font_case_t* fc, const golden_t* g)
         CHECK(fb_clip_set(&c) == ESP_OK);
         fb_draw_text(angle, x0, y0, g->text, WHITE, (uint8_t)size, 0, false, 0, 0, *fc->fd);
         fb_clip_reset();
-        exp_from_golden(g, fc->fd, x0, y0, angle, size, FB_SUBPIXEL_RGB);
+        exp_from_golden(g, fc->fd, x0, y0, angle, size, order);
         for (int y = 0; y < SCREEN_H; ++y)
             for (int x = 0; x < SCREEN_W; ++x)
                 if (!in_clip(&c, x, y)) expected[y * SCREEN_W + x] = 0;
@@ -364,7 +389,7 @@ static void test_blocks(const font_case_t* fc, const golden_t* g)
     fb_reset();
     const int x0 = 4 + g->ox, y0 = 20;
     CHECK(fb_draw_text(0, x0, y0, g->text, WHITE, 1, 0, true, bg, 0, *fc->fd) == ESP_OK);
-    exp_from_golden(g, fc->fd, x0, y0, 0, 1, FB_SUBPIXEL_RGB);
+    exp_from_golden(g, fc->fd, x0, y0, 0, 1, SUBPIXEL_ORDER_RGB);
     const int w = fb_text_width(*fc->fd, 0, g->text, strlen(g->text));
     const int h = fb_font_line_h(*fc->fd);
     int bad = 0;
@@ -389,7 +414,9 @@ static void test_fonts(void)
         if (!g.rgb) continue;
         test_golden_angle0(&k_fonts[i], &g);
         test_transforms(&k_fonts[i], &g);
-        test_clip(&k_fonts[i], &g);
+        const int orders = is_subpixel(k_fonts[i].fd) ? ORDER_CASES : 1;
+        for (int o = 0; o < orders; ++o) test_clip(&k_fonts[i], &g, k_orders[o]);
+        host_screen_order = SUBPIXEL_ORDER_RGB;
         test_blocks(&k_fonts[i], &g);
         printf("font %-20s sample \"%s\" (%dx%d px): checked\n", k_fonts[i].fd->bm->name, g.text, g.w, g.h);
         free(g.rgb);
@@ -509,6 +536,139 @@ static void test_lookup(void)
     CHECK(blitmap_font_check(&bad) == ESP_ERR_INVALID_SIZE);
 }
 
+// ---------------------------------------------------------------------------
+// Subpixel font: absolute stripe placement, colored ink, colored background,
+// measuring, and an unknown order from the panel.
+// ---------------------------------------------------------------------------
+
+/* 4 subpixel columns x 2 rows, cells, one glyph 'A' (0x41):
+     row 0: # . # #
+     row 1: . # . .
+   Bit x is bit x of the byte (LSB first). */
+static const uint8_t k_bar_bits[] = { 0x0D, 0x02 };
+static const blitmap_range_t k_bar_ranges[] = { { 0x41, 1, 0 } };
+static const blitmap_font_t k_bar_font = {
+    .version = BLITMAP_FORMAT_VERSION,
+    .bpp = BLITMAP_BPP_1,
+    .flags = BLITMAP_FLAG_CELLS | BLITMAP_FLAG_SUBPIXEL | BLITMAP_FLAG_FIXED,
+    .cell_w = 4, .cell_h = 2, .line_h = 2, .baseline = 2,
+    .glyph_count = 1, .range_count = 1, .fallback = 0,
+    .bitmap_size = sizeof(k_bar_bits),
+    .ranges = k_bar_ranges, .glyphs = NULL, .bitmap = k_bar_bits,
+    .name = "test_bar_sp",
+};
+
+static const uint16_t k_stripes[SUBPIXEL_ORDER_COUNT][3] = {
+    [SUBPIXEL_ORDER_NONE] = { 0, 0, 0 },
+    [SUBPIXEL_ORDER_RGB]  = { R5, G6, B5 },
+    [SUBPIXEL_ORDER_BGR]  = { B5, G6, R5 },
+};
+
+/* Stripe S (absolute, from the screen's left edge) takes the ink's value
+   in its channel; the other two channels keep what was there. */
+static void exp_stripe(int S, int y, subpixel_order_t order, uint16_t fg)
+{
+    const int x = fdiv(S, 3);
+    if (x < 0 || x >= SCREEN_W || y < 0 || y >= SCREEN_H) return;
+    const uint16_t m = k_stripes[order][fmod3(S)];
+    uint16_t* e = &expected[y * SCREEN_W + x];
+    *e = (uint16_t)((*e & ~m) | (fg & m));
+}
+
+static void fill_host(uint16_t host)
+{
+    for (int i = 0; i < SCREEN_W * SCREEN_H; ++i) framebuffer[i] = lcd_color(host);
+    for (int i = 0; i < SCREEN_W * SCREEN_H; ++i) expected[i] = host;
+}
+
+/* Glyph rows of k_bar_font, as subpixel columns 0..3. */
+static const int k_bar_ink[2][4] = { { 1, 0, 1, 1 }, { 0, 1, 0, 0 } };
+
+static void test_subpixel_absolute(void)
+{
+    static const uint8_t angles[2] = { 0, 8 };
+    static const int sizes[3] = { 1, 2, 3 };
+    static const int origins[4] = { 60, 61, 62, 63 };   /* all three stripe phases, and +3 */
+    static const subpixel_order_t orders[2] = { SUBPIXEL_ORDER_RGB, SUBPIXEL_ORDER_BGR };
+    const uint16_t bg = 0x39E7;   /* gray */
+    const uint16_t fg = 0xF81F;   /* magenta: red + blue, no green */
+    const fontdata fd = { &k_bar_font, false };
+    for (int o = 0; o < 2; ++o)
+        for (int ai = 0; ai < 2; ++ai)
+            for (int si = 0; si < 3; ++si)
+                for (int oi = 0; oi < 4; ++oi) {
+                    const int size = sizes[si], x0 = origins[oi], y0 = 50;
+                    host_screen_order = orders[o];
+                    fb_reset();
+                    fill_host(bg);
+                    CHECK(fb_draw_text(angles[ai], x0, y0, "A", fg, (uint8_t)size, 0, false, 0, 0, fd) == ESP_OK);
+                    const int dir = angles[ai] == 0 ? 1 : -1;
+                    for (int r = 0; r < 2; ++r)
+                        for (int u = 0; u < 4; ++u) {
+                            if (!k_bar_ink[r][u]) continue;
+                            for (int k = 0; k < size; ++k)
+                                for (int t = 0; t < size; ++t) {
+                                    const int S = 3 * x0 + (dir > 0 ? 0 : 2) + dir * (u * size + k);
+                                    const int sy = angles[ai] == 0 ? y0 + r * size + t
+                                                                   : y0 - (r * size + t);
+                                    exp_stripe(S, sy, orders[o], fg);
+                                }
+                        }
+                    char what[80];
+                    snprintf(what, sizeof(what), "bar order %d angle %d size %d x %d", orders[o], angles[ai], size, x0);
+                    CHECK(diff_count(what) == 0);
+                }
+    host_screen_order = SUBPIXEL_ORDER_RGB;
+}
+
+/* NONE and an unknown order value: one full pixel per subpixel, all
+   channels of the ink color. Same pixels at 90/270 for every order. */
+static void test_subpixel_full_pixel(void)
+{
+    static const subpixel_order_t orders[4] = {
+        SUBPIXEL_ORDER_NONE, (subpixel_order_t)9, SUBPIXEL_ORDER_RGB, SUBPIXEL_ORDER_BGR,
+    };
+    static const uint8_t angles[4] = { 0, 4, 8, 12 };
+    const uint16_t fg = 0xF81F;
+    const fontdata fd = { &k_bar_font, false };
+    for (int o = 0; o < 4; ++o)
+        for (int ai = 0; ai < 4; ++ai) {
+            const bool stripes = (orders[o] == SUBPIXEL_ORDER_RGB || orders[o] == SUBPIXEL_ORDER_BGR) &&
+                                 fb_text_axes(angles[ai]).ax != 0;
+            host_screen_order = orders[o];
+            fb_reset();
+            exp_clear();
+            CHECK(fb_draw_text(angles[ai], 60, 50, "A", fg, 1, 0, false, 0, 0, fd) == ESP_OK);
+            const fb_text_axes_t a = fb_text_axes(angles[ai]);
+            for (int r = 0; r < 2; ++r)
+                for (int u = 0; u < 4; ++u) {
+                    if (!k_bar_ink[r][u]) continue;
+                    if (stripes) {
+                        const int dir = a.ax > 0 ? 1 : -1;
+                        exp_stripe(3 * 60 + (dir > 0 ? 0 : 2) + dir * u, 50 + a.uy * r, orders[o], fg);
+                    } else {
+                        exp_set(60 + u * a.ax + r * a.ux, 50 + u * a.ay + r * a.uy, fg);
+                    }
+                }
+            CHECK(diff_count("bar full pixel") == 0);
+        }
+    host_screen_order = SUBPIXEL_ORDER_RGB;
+}
+
+static void test_subpixel_measure(void)
+{
+    const fontdata fd = { &k_bar_font, false };
+    host_screen_order = SUBPIXEL_ORDER_RGB;
+    CHECK(fb_text_width(fd, 0, "AAA", 3) == 4);     /* 12 subpixels */
+    CHECK(fb_text_width(fd, 8, "AAA", 3) == 4);
+    CHECK(fb_text_width(fd, 4, "AAA", 3) == 12);
+    CHECK(fb_font_cell_w(fd, 0) == 2);              /* 4 subpixels, rounded up */
+    host_screen_order = SUBPIXEL_ORDER_NONE;
+    CHECK(fb_text_width(fd, 0, "AAA", 3) == 12);
+    CHECK(fb_font_cell_w(fd, 0) == 4);
+    host_screen_order = SUBPIXEL_ORDER_RGB;
+}
+
 int main(void)
 {
     CHECK(framebuffer_alloc() == ESP_OK);
@@ -523,6 +683,9 @@ int main(void)
     }
     test_utf8();
     test_lookup();
+    test_subpixel_absolute();
+    test_subpixel_full_pixel();
+    test_subpixel_measure();
     printf("%ld checks, %s (%d failures)\n", checks, failures ? "FAILED" : "all passed", failures);
     return failures ? 1 : 0;
 }

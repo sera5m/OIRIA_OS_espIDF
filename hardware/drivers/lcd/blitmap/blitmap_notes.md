@@ -71,7 +71,7 @@ Previews: `fonts/blitmaps/preview/bm_NAME.png` (sample lines as the panel would 
 - It assumes RGB stripe order and does no DPI scaling.
 - It draws a reference "purple" pixel and dims R and G to match B, and applies per-channel gamma [2.2, 2.0, 1.8], to even out perceived brightness between stripes.
 
-What we have instead: `bm_micro_sp_5x9` is Tamzen 5x9 converted by our tool with `--subpixel`, and `fb_text.c` draws it with its own subpixel mode (pure 1 bpp, no color balancing). At angle 0 and 180 each font pixel lights one channel; the stripe order is `fb_text_cfg_t.subpixel_order` (RGB or BGR). At 90/270 the stripes run the wrong way, so every subpixel is drawn as a full pixel (3x wider text, still readable).
+What we have instead: `bm_micro_sp_5x9` is Tamzen 5x9 converted by our tool with `--subpixel`, and `fb_text.c` draws it with its own subpixel mode (pure 1 bpp, no color balancing). Each lit font pixel sets one stripe of one screen pixel to the text color's value in that channel; the other two stripes keep what was there. The stripe order comes from the panel through `screen_get_subpixel_order()` (al_scr). When the panel reports `SUBPIXEL_ORDER_NONE` (CRT, no screen selected), and at 90/270 for every panel, every subpixel is drawn as a full pixel (3x wider text, still readable). Tamzen 5x9 is fine as the source (user, 2026-12-08).
 
 The panel is RGB565 with MADCTL 0x00 (RGB order in memory). That says nothing certain about the physical stripe order, so the default (RGB) is unverified; see `ashtodo.md`.
 
