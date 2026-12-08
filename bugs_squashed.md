@@ -67,3 +67,9 @@ One sentence per bug, newest at the bottom. Format: date, commit, what was wrong
 - 5b73727: Layout widths were `strlen * cell width`, wrong for any font that isn't 6 px monospace and for UTF-8.
 - 5b73727: `fb_draw_ptext` had its own copy of the renderer with the same font bugs.
 - 5b73727: `fb_draw_text` accepted `drawblocksforbackground` and ignored it.
+
+## 2026-12-08 — text step 2 (789ef62, 40ab7d8)
+- 789ef62: `third_party/nanosvg` was a gitlink with no `.gitmodules` entry, so `git submodule update --init` could not fetch it.
+- 40ab7d8: The wrap length passed to `fb_draw_text` was ignored, so long text ran off the edge of its box.
+- 40ab7d8: `'\n'` drew a blank cell instead of starting a new line.
+- 40ab7d8: MWenv copied every text run into a `std::string` each frame before drawing it.
