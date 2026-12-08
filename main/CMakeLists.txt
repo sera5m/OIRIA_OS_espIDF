@@ -223,7 +223,6 @@ idf_component_register(
         "../Fboot"
         "../third_party/lwext4/include"
         "../third_party/simplewebp"
-        "../third_party/nanosvg/src"
         "../sss"
     PRIV_REQUIRES
         nvs_flash
@@ -246,6 +245,7 @@ idf_component_register(
         esp_lcd
     REQUIRES
         ulp
+        nanosvg   # components/nanosvg (third_party/nanosvg, compiled once)
         esp_driver_pcnt
         esp_timer
         freertos

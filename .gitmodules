@@ -4,3 +4,6 @@
 [submodule "third_party/lwext4"]
 	path = third_party/lwext4
 	url = https://github.com/gkostka/lwext4
+[submodule "third_party/nanosvg"]
+	path = third_party/nanosvg
+	url = https://github.com/memononen/nanosvg

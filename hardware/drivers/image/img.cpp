@@ -14,9 +14,9 @@
 #define SIMPLEWEBP_IMPLEMENTATION
 #include "simplewebp.h"
 
-#define NANOSVG_IMPLEMENTATION
+// nanosvg: the implementation is compiled once in components/nanosvg
+// (nanosvg_impl.c), which the vector fonts (lcd/vfont) share.
 #include "nanosvg.h"
-#define NANOSVGRAST_IMPLEMENTATION
 #include "nanosvgrast.h"
 
 /*
