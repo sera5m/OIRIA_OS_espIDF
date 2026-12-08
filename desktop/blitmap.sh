@@ -15,7 +15,8 @@
 # Usage:
 #   blitmap.sh font  -i FONT  -n NAME [options]   TTF/OTF/BDF/PCF/PNG grid -> bm_NAME.h/.c
 #   blitmap.sh image -i IMAGE -n NAME [options]   PNG/BMP -> bmi_NAME.h/.c
-#   blitmap.sh font --help / blitmap.sh image --help for all options.
+#   blitmap.sh icons -i A.png -i B.png -n SET     PNG/BMP list -> bmis_SET.h/.c (inline text icons)
+#   blitmap.sh font --help / image --help / icons --help for all options.
 #
 # Examples:
 #   blitmap.sh font -i DejaVuSansMono.ttf --size 16 --ranges ascii,latin1 -n dejavu_mono_16
@@ -24,6 +25,7 @@
 #   blitmap.sh font -i sheet.png --cell 6x8 --first 0x20 -n my_font
 #   blitmap.sh font -i Tamzen5x9r.bdf --subpixel -n micro_sp
 #   blitmap.sh image -i battery.png -n battery
+#   blitmap.sh icons -i battery.png -i wifi.png --height 8 --bpp 2 -n status
 set -euo pipefail
 
 PY="${BLITMAP_PYTHON:-python3}"
@@ -472,7 +474,7 @@ def build_font(args, glyphs, font_metrics):
 
 
 # --------------------------------------------------------------------------
-# Reference rendering (same rules as fb_text.c), used for the preview and
+# Reference rendering (same rules as fb_text_raster.c), used for the preview and
 # the golden sample that the host test compares against.
 # --------------------------------------------------------------------------
 
@@ -865,6 +867,12 @@ def load_image_pixels(args):
     need_pillow()
     from PIL import Image
     img = Image.open(args.input).convert("RGBA")
+    height = getattr(args, "height", None)
+    if height:
+        # Box filter: each output pixel is the mean of the source pixels it
+        # covers, which keeps thin strokes as partial coverage at 2/4 bpp.
+        w0, h0 = img.size
+        img = img.resize((max(1, round(w0 * height / h0)), height), Image.BOX)
     ink = args.ink if args.ink != "auto" else detect_ink(img)
     w, h = img.size
     if w > 0xFFFF or h > 0xFFFF:
@@ -939,8 +947,105 @@ def cmd_image(args):
     print("   wrote %s.h/.c and %s/%s.png" % (base, pdir, sym))
 
 
-def common_args(p):
-    p.add_argument("-i", "--input", required=True, help="source file")
+ICON_CP_FIRST = 0xE000      # BLITMAP_ICON_CP_FIRST: start of the private use area
+ICON_CP_LAST = 0xF8FF       # BLITMAP_ICON_CP_LAST
+
+
+def icon_ident(path):
+    """C identifier part from a file name: battery-full.png -> BATTERY_FULL."""
+    stem = os.path.splitext(os.path.basename(path))[0]
+    ident = "".join(ch if ch.isalnum() else "_" for ch in stem).upper()
+    if not ident or ident[0].isdigit():
+        ident = "I_" + ident
+    return ident
+
+
+def utf8_c_literal(cp):
+    return '"' + "".join("\\x%02X" % b for b in chr(cp).encode("utf-8")) + '"'
+
+
+def icon_set_lines(args, hc, icons):
+    """(header text, source text). icons: [(ident, cp, data, w, h, rb)]."""
+    sym = "bmis_" + args.name
+    macro = sym.upper()
+    defs = []
+    for ident, cp, _, w, h, _ in icons:
+        defs.append("#define %s_%s %s   /* U+%04X, %dx%d */" % (macro, ident, utf8_c_literal(cp), cp, w, h))
+    hh = hc + ["#pragma once", '#include "%s"' % args.blitmap_include, "",
+               "/* Put these in strings drawn with style.icons = &%s (fb_text.h):" % sym,
+               ' *   "Battery " %s_%s " 80%%" */' % (macro, icons[0][0])] + defs + [""] + \
+        extern_c_block(["extern const blitmap_icon_set_t %s;" % sym])
+    cc = hc + ['#include "%s.h"' % sym, ""]
+    for ident, cp, data, w, h, rb in icons:
+        isym = "%s_%s" % (sym, ident.lower())
+        cc += ["static const uint8_t %s_bitmap[] = {" % isym]
+        for y in range(h):
+            cc += hex_bytes(data[y * rb:(y + 1) * rb])
+        if not data:
+            cc.append("    0x00,")
+        cc += ["};", "",
+               "static const blitmap_image_t %s = {" % isym,
+               "    .version = BLITMAP_FORMAT_VERSION,",
+               "    .bpp = BLITMAP_BPP_%d," % args.bpp,
+               "    .flags = BLITMAP_FLAG_NONE,",
+               "    .reserved = 0,",
+               "    .w = %d," % w,
+               "    .h = %d," % h,
+               "    .row_bytes = %d," % rb,
+               "    .bitmap_size = %d," % len(data),
+               "    .bitmap = %s_bitmap," % isym,
+               '    .name = "%s_%s",' % (args.name, ident.lower()),
+               "};", ""]
+    cc += ["static const blitmap_image_t* const %s_icons[] = {" % sym]
+    cc += ["    &%s_%s,   /* U+%04X */" % (sym, ident.lower(), cp) for ident, cp, *_ in icons]
+    cc += ["};", "",
+           "const blitmap_icon_set_t %s = {" % sym,
+           "    .first_cp = 0x%04X," % args.first,
+           "    .count = %d," % len(icons),
+           "    .icons = %s_icons," % sym,
+           '    .name = "%s",' % args.name,
+           "};", ""]
+    return "\n".join(hh), "\n".join(cc)
+
+
+def cmd_icons(args):
+    if args.first < ICON_CP_FIRST or args.first + len(args.input) - 1 > ICON_CP_LAST:
+        die("--first 0x%X with %d icons leaves the private use area U+E000..U+F8FF" % (args.first, len(args.input)))
+    icons, seen, total = [], set(), 0
+    for i, path in enumerate(args.input):
+        one = argparse.Namespace(**vars(args))
+        one.input = path
+        px, w, h, ink = load_image_pixels(one)
+        data = pack_rows(px, w, h, args.bpp, args.threshold)
+        rb = (w * args.bpp + 7) // 8
+        ident = icon_ident(path)
+        if ident in seen:
+            die("two icons are named %s (file names must differ)" % ident)
+        seen.add(ident)
+        icons.append((ident, args.first + i, data, w, h, rb))
+        total += len(data) + IMAGE_STRUCT_BYTES + 4
+    summary = ["%d icons, %d bpp, U+%04X..U+%04X" % (len(icons), args.bpp, args.first, args.first + len(icons) - 1),
+               "Flash: bitmaps + image structs + pointers %d B + set struct 16 B" % total,
+               "Icons: " + ", ".join(os.path.basename(p) for p in args.input)]
+    hc = header_comment(args, args.input[0], summary)
+    hh, cc = icon_set_lines(args, hc, icons)
+    os.makedirs(args.out, exist_ok=True)
+    base = os.path.join(args.out, "bmis_" + args.name)
+    write_text(base + ".h", hh)
+    write_text(base + ".c", cc)
+    pdir = preview_dir(args)
+    for ident, cp, data, w, h, rb in icons:
+        write_image_preview(os.path.join(pdir, "bmis_%s_%s.png" % (args.name, ident.lower())), data, w, h, rb, args.bpp)
+    print("bmis_%s: %s" % (args.name, summary[0]))
+    print("   %s" % summary[1])
+    print("   wrote %s.h/.c and previews in %s" % (base, pdir))
+
+
+def common_args(p, multi_input=False):
+    if multi_input:
+        p.add_argument("-i", "--input", required=True, action="append", help="source file (repeat, in codepoint order)")
+    else:
+        p.add_argument("-i", "--input", required=True, help="source file")
     p.add_argument("-n", "--name", required=True, help="C name: bm_NAME (fonts), bmi_NAME (images)")
     p.add_argument("-o", "--out", default=".", help="output directory (default: current)")
     p.add_argument("--preview-dir", help="preview directory (default: OUT/preview)")
@@ -997,9 +1102,16 @@ def main():
     pi = sub.add_parser("image", help="PNG/BMP image -> bmi_NAME.h/.c (same row format)")
     common_args(pi)
     pi.add_argument("--invert", action="store_true", help="swap ink and background")
+    ps = sub.add_parser("icons", help="PNG/BMP images -> bmis_NAME.h/.c, an icon set for inline text icons")
+    common_args(ps, multi_input=True)
+    ps.add_argument("--invert", action="store_true", help="swap ink and background")
+    ps.add_argument("--height", type=int, help="scale every icon to this height (box filter), e.g. the font baseline")
+    ps.add_argument("--first", type=parse_int, default=ICON_CP_FIRST,
+                    help="codepoint of the first icon (default 0xE000, the private use area)")
     args = ap.parse_args()
-    if not os.path.exists(args.input):
-        die("input '%s' not found" % args.input)
+    for path in (args.input if isinstance(args.input, list) else [args.input]):
+        if not os.path.exists(path):
+            die("input '%s' not found" % path)
     if not args.name.replace("_", "").isalnum() or args.name[0].isdigit():
         die("--name must be a C identifier part (letters, digits, _)")
     if args.cmd == "font":
@@ -1008,6 +1120,12 @@ def main():
         if args.scale < 1:
             die("--scale must be >= 1")
         cmd_font(args)
+    elif args.cmd == "icons":
+        if args.subpixel:
+            die("icons are drawn on whole pixels: --subpixel is not supported")
+        if args.height is not None and args.height < 1:
+            die("--height must be >= 1")
+        cmd_icons(args)
     else:
         cmd_image(args)
 

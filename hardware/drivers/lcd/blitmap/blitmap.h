@@ -87,6 +87,23 @@ typedef struct {
     const char* name;
 } blitmap_image_t;
 
+/* Codepoint of icon 0 in the sets desktop/blitmap.sh icons writes: the
+   start of the Unicode private use area (U+E000..U+F8FF), which no font
+   here maps. */
+#define BLITMAP_ICON_CP_FIRST 0xE000u
+#define BLITMAP_ICON_CP_LAST  0xF8FFu
+
+/* Icons drawn inline in text (fb_text.h, fb_text_style_t.icons).
+   Codepoint first_cp + i draws icons[i]. The generated header has one
+   string #define per icon (its UTF-8 bytes), so an icon goes into a string
+   like any other character. */
+typedef struct {
+    uint32_t first_cp;                   /* BLITMAP_ICON_CP_FIRST from the tool */
+    uint16_t count;                      /* icons in the set */
+    const blitmap_image_t* const* icons; /* count images */
+    const char* name;
+} blitmap_icon_set_t;
+
 /* A resolved glyph or image: what the renderer draws. */
 typedef struct {
     const uint8_t* bits;     /* row 0 */
@@ -120,6 +137,15 @@ esp_err_t blitmap_font_check(const blitmap_font_t* font);
    pointers). The renderer runs this on every draw. */
 esp_err_t blitmap_font_header_check(const blitmap_font_t* font);
 esp_err_t blitmap_image_check(const blitmap_image_t* img);
+
+/* Checks the set: count > 0, codepoints inside the private use area and
+   every image (blitmap_image_check). Run once when a set is registered,
+   not per draw. */
+esp_err_t blitmap_icon_set_check(const blitmap_icon_set_t* set);
+
+/* The icon for codepoint cp. ESP_ERR_NOT_FOUND when cp is outside the set
+   (a NULL set has none). One compare, no search. */
+esp_err_t blitmap_icon_find(const blitmap_icon_set_t* set, uint32_t cp, const blitmap_image_t** out);
 
 /* Glyph index of codepoint cp. ESP_ERR_NOT_FOUND if the font has none
    (the caller decides about the fallback). */

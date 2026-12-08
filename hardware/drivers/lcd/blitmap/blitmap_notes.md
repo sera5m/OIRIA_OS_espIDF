@@ -95,16 +95,35 @@ desktop/blitmap.sh font -i sheet.png --cell 6x8 --first 0x20 --count 92 --fixed 
 desktop/blitmap.sh font -i Tamzen5x9r.bdf --subpixel -n micro -o OUT
 # 1-bit image asset
 desktop/blitmap.sh image -i icon.png -n icon -o OUT
+# icon set for inline text icons (U+E000, U+E001, ...), scaled to 8 px high, 2 bpp
+desktop/blitmap.sh icons -i battery.png -i wifi.png --height 8 --bpp 2 -n status -o OUT
 ```
 
 Range aliases: `ascii`, `latin1`, `box`, `block`, `arrows`, `digits`; or `0x2500-0x257f,0x41`. Other options: `--fixed/--advance/--spacing/--space-width`, `--metrics ink|font`, `--ascent`, `--line-height`, `--layout auto|cells|glyphs`, `--fallback`, `--sample`, `--preview-text`, `--fontdata`, `--license`. `--help` lists all.
 
 It lives in `desktop/` (where the repo keeps host tools), not `tools/`.
 
-The tool is split in sections: loaders (FreeType, glyph sheets) produce `Glyph`s; `build_font` runs prepare / metrics / advances / layout / pack / ranges / fallback steps; a reference renderer (same rules as `fb_text.c`) makes the preview and the golden sample; C output writers.
+The tool is split in sections: loaders (FreeType, glyph sheets) produce `Glyph`s; `build_font` runs prepare / metrics / advances / layout / pack / ranges / fallback steps; a reference renderer (same rules as `fb_text_raster.c`) makes the preview and the golden sample; C output writers.
 
 ## Verification
 
 `host_test/test_blitmap_host.c` (build line in its header; `make_test_data.sh` regenerates its data): every font through the real `fb_text.c` compared pixel for pixel to the tool's golden render, the 4 angles, sizes 1-3, random off-screen origins, both stripe orders, random clips and masks, that the dirty runs cover every written pixel, background blocks, UTF-8 decoding and lookup, 1/2/4 bpp images. 4075 checks pass under ASan/UBSan/alignment with gcc and clang, with the byte swap on and off. Mutations that were each caught: swapped BGR table, removed mask AND, fast-path shift forced to 0, wrong subpixel box at 180, AA rounding.
 
 Not built with ESP-IDF. Not run on hardware.
+
+
+December 08, 2026, 17:25 CST
+
+Goal: icons inline in text (text step 2), using the existing image format.
+
+Changes:
+- `blitmap_icon_set_t { first_cp, count, icons, name }` (`blitmap.h`): codepoint `first_cp + i` draws `icons[i]`, a normal `blitmap_image_t`. `blitmap_icon_set_check()` (count, codepoints inside the private use area U+E000..U+F8FF, every image) runs once at registration; `blitmap_icon_find()` is one compare per codepoint.
+- Codepoints: the Unicode private use area, so icons are characters in a UTF-8 string and need no escape. No font here maps PUA codepoints. With `style.icons` NULL they go to the font as before (fallback glyph).
+- `desktop/blitmap.sh icons -i A.png -i B.png [...] -n SET`: one `bmis_SET.c/.h` with every image, the set, and one string `#define` per icon (`BMIS_SET_A "\xEE\x80\x80"`), so a string reads `"Battery " BMIS_STATUS_BATTERY " 80%"`. `--first` moves the codepoints (refused if the set would leave the PUA), `--height` scales every icon (box filter) to a height, e.g. the font's baseline. Icon names come from the file names. Icons are whole-pixel images; `--subpixel` is refused.
+- Test data: `host_test/data/bmis_test` (arrow 13x11 and a 3x3 dot, 1 bpp) and `bmis_test_aa` (17x5 ramp, 4 bpp); `make_test_data.sh` makes them.
+
+How an icon sits in a line (fb_text, see `fb/fb_notes.md`): bottom on the baseline; the line's ascent grows to the tallest icon, so a tall icon pushes the baseline (and the glyphs) down instead of overlapping the line above. Advance = icon width + `style.icon_gap`. Icons take the current span color (1 bpp) or blend it (2/4 bpp), drawn in their own mode, so a 4 bpp icon in a 1 bpp line is still antialiased. In a subpixel line the icon starts on the next whole pixel.
+
+Why PUA codepoints and not an escape: the shaper already walks codepoints, so an icon costs one range compare per character and no parsing; icon strings can be `#define`d and concatenated; and a string with icons still measures and wraps like text.
+
+Verification: `test_blitmap_host.c` `test_icons` (see fb_notes.md). Not built with ESP-IDF, not run on hardware.

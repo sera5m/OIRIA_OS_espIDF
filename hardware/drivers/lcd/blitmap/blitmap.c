@@ -184,6 +184,38 @@ esp_err_t blitmap_image_view(const blitmap_image_t* img, blitmap_view_t* out)
     return ESP_OK;
 }
 
+esp_err_t blitmap_icon_set_check(const blitmap_icon_set_t* set)
+{
+    if (!set || !set->icons || set->count == 0) {
+        ESP_LOGE(TAG, "icon set: NULL or empty");
+        return ESP_ERR_INVALID_ARG;
+    }
+    if (set->first_cp < BLITMAP_ICON_CP_FIRST ||
+        set->first_cp + set->count - 1u > BLITMAP_ICON_CP_LAST) {
+        ESP_LOGE(TAG, "icon set '%s': U+%04X + %u is outside the private use area",
+                 set->name ? set->name : "?", (unsigned)set->first_cp, (unsigned)set->count);
+        return ESP_ERR_INVALID_ARG;
+    }
+    for (uint16_t i = 0; i < set->count; ++i) {
+        const esp_err_t err = blitmap_image_check(set->icons[i]);
+        if (err != ESP_OK) {
+            ESP_LOGE(TAG, "icon set '%s': icon %u fails the image check",
+                     set->name ? set->name : "?", (unsigned)i);
+            return err;
+        }
+    }
+    return ESP_OK;
+}
+
+esp_err_t blitmap_icon_find(const blitmap_icon_set_t* set, uint32_t cp, const blitmap_image_t** out)
+{
+    if (!out) return ESP_ERR_INVALID_ARG;
+    if (!set || !set->icons || cp < set->first_cp || cp - set->first_cp >= set->count)
+        return ESP_ERR_NOT_FOUND;
+    *out = set->icons[cp - set->first_cp];
+    return *out ? ESP_OK : ESP_ERR_NOT_FOUND;
+}
+
 uint32_t blitmap_utf8_next(const char** p, const char* end)
 {
     const uint8_t* s = (const uint8_t*)*p;

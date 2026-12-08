@@ -1,0 +1,6 @@
+P1
+# 3x3 dot, test icon for test_blitmap_host.c (1 = ink)
+3 3
+0 1 0
+1 1 1
+0 1 0
