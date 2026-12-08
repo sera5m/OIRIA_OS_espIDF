@@ -9,6 +9,7 @@
 #include "esp_log.h"
 #include "nvs_flash.h"
 #include "esp_pm.h"
+#include "boot_ui.h"
 
 /* Existing stage entry points. Declarations only; definitions stay where they are. */
 extern esp_err_t stage_1_encoders(void);
@@ -109,6 +110,7 @@ static void run_state(dplbs_state_t s, dplbs_ctx_t* ctx) {
             /* Serial rescue is already listening from boot_mode_select.
                Ensure it is noted. No removal. */
             ESP_LOGI(TAG, "serial rescue ready (UART0 115200, /bootseq)");
+            boot_ui_stage("[DEBUG TERM]", "serial rescue ready", true);
             break;
 
         case DPLBS_S_TIME:
@@ -120,10 +122,12 @@ static void run_state(dplbs_state_t s, dplbs_ctx_t* ctx) {
             } else {
                 ESP_LOGI(TAG, "no rtc, uptime baseline");
             }
+            boot_ui_stage("[SYSTEM CONFIG]", "CPU / RTC baseline", true);
             break;
 
         case DPLBS_S_ULP:
             load_ulp();
+            boot_ui_stage("[ULP]", "loaded", true);
             break;
 
         case DPLBS_S_BOOT_REASON: {
@@ -153,6 +157,7 @@ static void run_state(dplbs_state_t s, dplbs_ctx_t* ctx) {
             if (ctx->force_wake) {
                 ESP_LOGW(TAG, "force_wake: stay awake until reason handled");
             }
+            boot_ui_stage("[BOOT REASON]", "wake captured", true);
             break;
         }
 
@@ -162,6 +167,7 @@ static void run_state(dplbs_state_t s, dplbs_ctx_t* ctx) {
             if (ctx->rescue) {
                 ESP_LOGW(TAG, "emergency exit requested");
             }
+            boot_ui_stage("[EMERGENCY]", ctx->rescue ? "rescue" : "continue", !ctx->rescue);
             break;
 
         case DPLBS_S_LIGHT_HW:
@@ -179,6 +185,7 @@ static void run_state(dplbs_state_t s, dplbs_ctx_t* ctx) {
             stage_1_encoders();
             boot_stage2andaHalf();
             stage_3_spi_set(true);
+            boot_ui_stage("[BOOT: SPI STAGE]", "encoders + SPI", true);
             break;
 
         case DPLBS_S_SCREEN:
@@ -196,6 +203,12 @@ static void run_state(dplbs_state_t s, dplbs_ctx_t* ctx) {
             if (nc) ctx->rescue = true;
             device_table_dump();
             hw_report();
+            if (s == DPLBS_S_SCREEN) {
+                boot_ui_begin();
+                boot_ui_stage("[SCREEN]", "panel up", true);
+            } else {
+                boot_ui_stage("[TABLE CHECK]", "expected hardware", !ctx->rescue);
+            }
             break;
         }
 
@@ -205,6 +218,7 @@ static void run_state(dplbs_state_t s, dplbs_ctx_t* ctx) {
             os_conf_load("/sdcard/conf/os.conf");
             os_conf_apply_power();
             notification_system_init();
+            boot_ui_stage("[MICROSD CARD]", "mounted / conf loaded", true);
             break;
 
         case DPLBS_S_HEAVY_HW:
@@ -214,6 +228,7 @@ static void run_state(dplbs_state_t s, dplbs_ctx_t* ctx) {
             hr_profile_init();
             register_settings();
             ble_link_start();
+            boot_ui_stage("[HEAVY HW]", "sensors + BLE", true);
             break;
 
         case DPLBS_S_OPTIONAL: {
@@ -225,13 +240,16 @@ static void run_state(dplbs_state_t s, dplbs_ctx_t* ctx) {
                 fclose(f);
             }
             ESP_LOGI(TAG, "optional checks");
+            boot_ui_stage("[OPTIONAL]", "lastboot written", true);
             break;
         }
 
         case DPLBS_S_ROLE_RESOLVE:
             if (!ctx->rescue) {
+                boot_ui_stage("[BOOTING WINDOW ENV]", "role resolved", true);
                 bootloader_final_app();
             } else {
+                boot_ui_stage("[RESCUE]", "skipping apps", false);
                 ESP_LOGW(TAG, "rescue set — skipping app start");
             }
             break;
