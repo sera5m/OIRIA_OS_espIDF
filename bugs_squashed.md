@@ -36,3 +36,25 @@ One sentence per bug, newest at the bottom. Format: date, commit, what was wrong
 - 7c83bc7: Background tiles were allocated as SPIRAM|DMA, which always failed, so tiled and patterned backgrounds always fell back to a solid color.
 - 7c83bc7: `blit_tile_clipped` took uint16 coordinates, so negative positions wrapped around.
 - 7c83bc7: Tile blits copied one pixel at a time and bounds-checked every pixel even though the rect was already clipped.
+
+## 2026-12-08 — window manager (85535b8)
+- 85535b8: The window list and visibility cache had no lock, so app tasks and the compositor could change and walk them at the same time.
+- 85535b8: `UpdateAll` called from app tasks wrote the framebuffer at the same time as core1.
+- 85535b8: Halted windows were painted over by the background and windows below, so their last pixels were lost.
+- 85535b8: Occlusion was decided with per-window rect tests instead of a coverage map, and windows hidden under opaque ones were still painted.
+- 85535b8: Tiled window bodies were clipped away or drawn unrotated when the window was rotated 90 or 270 degrees.
+- 85535b8: `restore_from_fullscreen` restored whichever window was fullscreen, so one app could end another app's fullscreen.
+- 85535b8: A transparent-pattern window blitted a tile that was never initialized.
+- 85535b8: The window tile was not re-baked when `lcd_byteswap` changed, so its colors went wrong.
+- 85535b8: The position log used function statics shared by all windows, so it spammed whenever two windows were drawn.
+- 85535b8: The highlight blink counter was a function static shared by all windows, so every highlighted window advanced it.
+- 85535b8: Text, canvas and widgets were drawn at the previous frame's position.
+- 85535b8: `SetText(string_view)`, `SetText(std::string)` and `AppendText` didn't take `text_mtx`, and drawing read the text without it.
+- 85535b8: `UpdateAll(force)` set `enable_refresh_override` on every window for good, so they redrew every frame after one forced frame.
+- 85535b8: Raising or lowering a window didn't damage its rect, so stale pixels stayed on screen.
+- 85535b8: `std::sort` left equal-layer order unstable, and `raise_to_front` couldn't go above other windows already at layer 254.
+- 85535b8: A fullscreen window at rotation 1 or 3 got a transposed size.
+- 85535b8: `rotPointLocal` and the `registerWindow` toolbar switch had no default, and the text tag switch default didn't log.
+- 85535b8: `fb_rect` and `fb_rect_border` clamped to the screen before drawing the border, so off-screen borders were drawn along the screen edge.
+- 85535b8: `WindowAndUpdateInterval` called `WinDraw` directly from outside the frame.
+- 85535b8: The readme said `raise_to_front` used layer 255, which is reserved for the OS.
