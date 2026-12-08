@@ -720,8 +720,7 @@ if (last_x != wi_sizing.Xpos || last_y != wi_sizing.Ypos) {
                     rotPointLocal(lx, ly, rawW, rawH, rot, sx, sy);
                     sx += physX;
                     sy += physY;
-                    blit_tile_clipped(static_cast<uint16_t>(sx),
-                                      static_cast<uint16_t>(sy),
+                    blit_tile_clipped(sx, sy,
                                       clipX, clipY, clipW, clipH,
                                       framebuffer,
                                       bgTile->pseudoframebuffer,

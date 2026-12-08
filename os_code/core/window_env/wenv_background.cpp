@@ -313,6 +313,10 @@ esp_err_t WenvBackground::bake_tile(PsramBackgroundTile& tile, const BgPalette& 
     // copies raw words into the framebuffer.
     tile.generate_pattern(cfg_.tile_pattern, pal.lo, pal.hi);
     lcd_swap_buffer(tile.pseudoframebuffer, (size_t)tile.pbt_cfg.tileSize_x * tile.pbt_cfg.tileSize_y);
+    // Row run for the tiled background: each tile row repeated across the
+    // screen width. Failure is not fatal: draw_tiled() falls back to blits.
+    esp_err_t rerr = tile.build_row_run();
+    if (rerr != ESP_OK && rerr != ESP_ERR_NO_MEM) return rerr;
     return ESP_OK;
 }
 
@@ -465,16 +469,22 @@ void WenvBackground::draw_tiled(const WenvRect& r, const BgPalette& pal)
         return;
     }
     // Tiles sit on a fixed grid from (0, 0), so any rect shows the same
-    // pixels as a full repaint. Only tiles that overlap r are blitted.
+    // pixels as a full repaint.
+    if (t->row_run_valid()) {
+        // One memcpy per screen row from the pre-built row run.
+        esp_err_t err = t->blit_row_run(framebuffer, r.x, r.y, r.x + r.w - 1, r.y + r.h - 1);
+        if (err == ESP_OK) return;
+        ESP_LOGW(TAG, "row run blit: %s, using per-tile blits", esp_err_to_name(err));
+    }
+    // Fallback: only tiles that overlap r are blitted.
     const int TW = t->pbt_cfg.tileSize_x;
     const int TH = t->pbt_cfg.tileSize_y;
     const int tx0 = (r.x / TW) * TW;
     const int ty0 = (r.y / TH) * TH;
     for (int ty = ty0; ty < r.y + r.h; ty += TH) {
         for (int tx = tx0; tx < r.x + r.w; tx += TW) {
-            blit_tile_clipped((uint16_t)tx, (uint16_t)ty, (uint16_t)r.x, (uint16_t)r.y,
-                              (uint16_t)r.w, (uint16_t)r.h,
-                              framebuffer, t->pseudoframebuffer, (uint16_t)TW, (uint16_t)TH);
+            blit_tile_clipped(tx, ty, r.x, r.y, r.w, r.h,
+                              framebuffer, t->pseudoframebuffer, TW, TH);
         }
     }
 }

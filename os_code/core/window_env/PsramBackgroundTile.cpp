@@ -3,8 +3,14 @@
 #include <math.h>
 #include <stdlib.h>
 #include <algorithm>
+#include <string.h>
 
 #include "hardware/drivers/abstraction_layers/al_scr.h" // SCREEN_W, SCREEN_H
+#include "hardware/drivers/lcd/fb/fb_core.h"            // fb_mark_rect_dirty
+#include "hardware/drivers/lcd/fb/lcd_color.h"          // lcd_byteswap
+
+/* 16-byte alignment: what the S3 128-bit (PIE) loads want. */
+#define TILE_ALIGN_BYTES 16u
 
 // ---------------------------------------------------------------------------
 // Construction / destruction
@@ -19,7 +25,14 @@ PsramBackgroundTile::PsramBackgroundTile(uint16_t tileSizeX, uint16_t tileSizeY)
     size_t sz = (size_t)tileSizeX * tileSizeY * sizeof(uint16_t);
     ESP_LOGI("PsramBG", "Allocating %u×%u tile (%u bytes)", tileSizeX, tileSizeY, (unsigned)sz);
 
-    pseudoframebuffer = (uint16_t*)heap_caps_malloc(sz, MALLOC_CAP_SPIRAM | MALLOC_CAP_DMA);
+    /* PSRAM only, 16-byte aligned. The PSRAM heap has no MALLOC_CAP_DMA in
+       IDF 5.x, so the old SPIRAM | DMA request returned NULL and every tile
+       fell back to a solid color. Nothing DMAs from a tile: the blit copies
+       it into the framebuffer with the CPU. 16-byte alignment keeps row
+       starts aligned for future 128-bit (PIE) copies when tileSize_x * 2 is
+       a multiple of 16 (32 px tiles: 64 B rows). */
+    pseudoframebuffer = (uint16_t*)heap_caps_aligned_alloc(TILE_ALIGN_BYTES, sz,
+                                                           MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
 
     if (pseudoframebuffer) {
         allocated = true;
@@ -34,6 +47,10 @@ PsramBackgroundTile::~PsramBackgroundTile() {
         heap_caps_free(pseudoframebuffer);
         pseudoframebuffer = nullptr;
         allocated = false;
+    }
+    if (row_run) {
+        heap_caps_free(row_run);
+        row_run = nullptr;
     }
 }
 
@@ -141,55 +158,176 @@ void PsramBackgroundTile::generate_pattern(BgFillType type, uint16_t primary, ui
 // Blit helpers
 // ---------------------------------------------------------------------------
 
-void blit_tile(
-    uint16_t targetX, uint16_t targetY,
-    uint16_t* framebuffer,
-    uint16_t* tileBuffer,
-    uint16_t tileW, uint16_t tileH)
+typedef uint32_t tile_u32_alias_t __attribute__((may_alias));
+
+static_assert(TILE_SRC_ORDER_COUNT == 2, "update blit byte order handling");
+
+static inline int imax(int a, int b) { return a > b ? a : b; }
+static inline int imin(int a, int b) { return a < b ? a : b; }
+
+/* Swap the two bytes of each 16-bit pixel in a 32-bit word (two pixels). */
+static inline uint32_t swap16_pairs(uint32_t v)
 {
-    for (uint16_t ty = 0; ty < tileH; ++ty) {
-        for (uint16_t tx = 0; tx < tileW; ++tx) {
-            int sx = targetX + tx;
-            int sy = targetY + ty;
+    return ((v & 0x00FF00FFu) << 8) | ((v & 0xFF00FF00u) >> 8);
+}
 
-            if (sx < 0 || sy < 0 || sx >= SCREEN_W || sy >= SCREEN_H)
-                continue;
+/* Copy n pixels, swapping each pixel's bytes. Word-wise (two pixels per
+   32-bit access) while both pointers are 4-byte aligned; odd leading or
+   trailing pixels and differently aligned pointers go 16 bits at a time. */
+static void copy_row_swapped(uint16_t* d, const uint16_t* s, int n)
+{
+    int i = 0;
+    const bool d_odd = ((uintptr_t)d & 2u) != 0;
+    const bool s_odd = ((uintptr_t)s & 2u) != 0;
+    if (d_odd != s_odd) {
+        for (; i < n; ++i) d[i] = __builtin_bswap16(s[i]);
+        return;
+    }
+    if (d_odd && n > 0) {
+        d[0] = __builtin_bswap16(s[0]);
+        i = 1;
+    }
+    tile_u32_alias_t* d32 = (tile_u32_alias_t*)(void*)(d + i);
+    const tile_u32_alias_t* s32 = (const tile_u32_alias_t*)(const void*)(s + i);
+    const int words = (n - i) / 2;
+    for (int w = 0; w < words; ++w) d32[w] = swap16_pairs(s32[w]);
+    i += words * 2;
+    if (i < n) d[i] = __builtin_bswap16(s[i]);
+}
 
-            uint16_t color = tileBuffer[ty * tileW + tx];
-            framebuffer[sy * SCREEN_W + sx] = color;
-        }
+static esp_err_t row_copy(uint16_t* d, const uint16_t* s, int n, tile_src_order_t order)
+{
+    switch (order) {
+        case TILE_SRC_FB_ORDER:
+            memcpy(d, s, (size_t)n * sizeof(uint16_t));
+            return ESP_OK;
+        case TILE_SRC_HOST_ORDER:
+            if (lcd_byteswap) copy_row_swapped(d, s, n);
+            else              memcpy(d, s, (size_t)n * sizeof(uint16_t));
+            return ESP_OK;
+        case TILE_SRC_ORDER_COUNT:
+        default:
+            ESP_LOGE("PsramBG", "blit: unknown source byte order %d", (int)order);
+            return ESP_ERR_INVALID_ARG;
     }
 }
 
-void blit_tile_clipped(
-    uint16_t targetX, uint16_t targetY,
-    uint16_t clipX,   uint16_t clipY,
-    uint16_t clipW,   uint16_t clipH,
-    uint16_t* framebuffer,
-    uint16_t* tileBuffer,
-    uint16_t tileW,   uint16_t tileH)
+/* Intersect the tile's destination rect, the clip rect and the screen.
+   All exclusive right/bottom. Returns false if nothing is visible. */
+static bool clip_blit(int targetX, int targetY, int tileW, int tileH,
+                      int clipX, int clipY, int clipW, int clipH,
+                      int* left, int* top, int* right, int* bottom)
 {
-    int left   = std::max(static_cast<int>(targetX), static_cast<int>(clipX));
-    int top    = std::max(static_cast<int>(targetY), static_cast<int>(clipY));
-    int right  = std::min(static_cast<int>(targetX + tileW), static_cast<int>(clipX + clipW));
-    int bottom = std::min(static_cast<int>(targetY + tileH), static_cast<int>(clipY + clipH));
+    if (tileW <= 0 || tileH <= 0 || clipW <= 0 || clipH <= 0) return false;
+    int l = imax(imax(targetX, clipX), 0);
+    int t = imax(imax(targetY, clipY), 0);
+    int r = imin(imin(targetX + tileW, clipX + clipW), SCREEN_W);
+    int b = imin(imin(targetY + tileH, clipY + clipH), SCREEN_H);
+    if (l >= r || t >= b) return false;
+    *left = l; *top = t; *right = r; *bottom = b;
+    return true;
+}
 
-    if (left >= right || top >= bottom) return;
+esp_err_t blit_tile_clipped(
+    int targetX, int targetY,
+    int clipX,   int clipY,
+    int clipW,   int clipH,
+    uint16_t* framebuffer,
+    const uint16_t* tileBuffer,
+    int tileW,   int tileH,
+    tile_src_order_t src_order)
+{
+    if (!framebuffer || !tileBuffer) return ESP_ERR_INVALID_ARG;
+    if ((unsigned)src_order >= TILE_SRC_ORDER_COUNT) {
+        ESP_LOGE("PsramBG", "blit: unknown source byte order %d", (int)src_order);
+        return ESP_ERR_INVALID_ARG;
+    }
 
-    uint16_t src_x  = left - targetX;
-    uint16_t src_y  = top  - targetY;
-    uint16_t copy_w = right - left;
-    uint16_t copy_h = bottom - top;
+    int left, top, right, bottom;
+    if (!clip_blit(targetX, targetY, tileW, tileH, clipX, clipY, clipW, clipH,
+                   &left, &top, &right, &bottom)) {
+        return ESP_OK;   // fully clipped: nothing drawn, nothing marked
+    }
 
-    for (uint16_t dy = 0; dy < copy_h; ++dy) {
-        for (uint16_t dx = 0; dx < copy_w; ++dx) {
-            int sx = left + dx;
-            int sy = top  + dy;
+    const int n = right - left;
+    const int src_x = left - targetX;
+    for (int y = top; y < bottom; ++y) {
+        uint16_t* d = framebuffer + (size_t)y * SCREEN_W + left;
+        const uint16_t* s = tileBuffer + (size_t)(y - targetY) * tileW + src_x;
+        esp_err_t err = row_copy(d, s, n, src_order);
+        if (err != ESP_OK) return err;
+    }
+    fb_mark_rect_dirty(left, top, right - 1, bottom - 1);
+    return ESP_OK;
+}
 
-            if (sx < 0 || sy < 0 || sx >= SCREEN_W || sy >= SCREEN_H) continue;
+esp_err_t blit_tile(
+    int targetX, int targetY,
+    uint16_t* framebuffer,
+    const uint16_t* tileBuffer,
+    int tileW, int tileH,
+    tile_src_order_t src_order)
+{
+    return blit_tile_clipped(targetX, targetY, 0, 0, SCREEN_W, SCREEN_H,
+                             framebuffer, tileBuffer, tileW, tileH, src_order);
+}
 
-            uint16_t color = tileBuffer[(src_y + dy) * tileW + (src_x + dx)];
-            framebuffer[sy * SCREEN_W + sx] = color;
+// ---------------------------------------------------------------------------
+// Row run for repeating backgrounds
+// ---------------------------------------------------------------------------
+
+esp_err_t PsramBackgroundTile::build_row_run()
+{
+    if (!allocated || !pseudoframebuffer) return ESP_ERR_INVALID_STATE;
+    const int TW = pbt_cfg.tileSize_x;
+    const int TH = pbt_cfg.tileSize_y;
+    if (TW <= 0 || TH <= 0) return ESP_ERR_INVALID_ARG;
+
+    if (!row_run) {
+        const size_t sz = (size_t)SCREEN_W * TH * sizeof(uint16_t);
+        row_run = (uint16_t*)heap_caps_aligned_alloc(TILE_ALIGN_BYTES, sz,
+                                                     MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+        if (!row_run) {
+            ESP_LOGW("PsramBG", "row run allocation failed (%u B), using per-tile blits", (unsigned)sz);
+            return ESP_ERR_NO_MEM;
         }
     }
+    /* Tile rows are already in framebuffer byte order (baked + swapped). */
+    for (int ty = 0; ty < TH; ++ty) {
+        const uint16_t* src = pseudoframebuffer + (size_t)ty * TW;
+        uint16_t* dst = row_run + (size_t)ty * SCREEN_W;
+        int x = 0;
+        while (x < SCREEN_W) {
+            const int n = imin(TW, SCREEN_W - x);
+            memcpy(dst + x, src, (size_t)n * sizeof(uint16_t));
+            x += n;
+        }
+    }
+    row_run_swapped = lcd_byteswap;
+    return ESP_OK;
+}
+
+bool PsramBackgroundTile::row_run_valid() const
+{
+    return row_run != nullptr && row_run_swapped == lcd_byteswap;
+}
+
+esp_err_t PsramBackgroundTile::blit_row_run(uint16_t* fb, int x0, int y0, int x1, int y1) const
+{
+    if (!fb) return ESP_ERR_INVALID_ARG;
+    if (!row_run_valid()) return ESP_ERR_INVALID_STATE;
+    const int TH = pbt_cfg.tileSize_y;
+    x0 = imax(x0, 0);
+    y0 = imax(y0, 0);
+    x1 = imin(x1, SCREEN_W - 1);
+    y1 = imin(y1, SCREEN_H - 1);
+    if (x0 > x1 || y0 > y1) return ESP_OK;
+
+    const size_t bytes = (size_t)(x1 - x0 + 1) * sizeof(uint16_t);
+    for (int y = y0; y <= y1; ++y) {
+        memcpy(fb + (size_t)y * SCREEN_W + x0,
+               row_run + (size_t)(y % TH) * SCREEN_W + x0, bytes);
+    }
+    fb_mark_rect_dirty(x0, y0, x1, y1);
+    return ESP_OK;
 }

@@ -115,3 +115,23 @@ Why: the old driver swapped two buffers, so every pixel drawn in one frame was m
 
 Verification: host test of the framebuffer layer (`hardware/drivers/lcd/fb/host_test`). `clang -fsyntax-only` with stub IDF headers on `MWenv.cpp` and the other changed files: no new errors compared with the previous commit. Not built with ESP-IDF, not run on hardware.
 
+
+December 08, 2026, 13:15 CST
+
+Goal: make the background/tile blits faster (row copies instead of per-pixel loops) and fix negative tile positions.
+
+Changes:
+- `blit_tile()` and `blit_tile_clipped()` (`PsramBackgroundTile.hpp/.cpp`): coordinates are now signed `int` (were `uint16_t`; a negative position wrapped to ~65535 and the tile was not drawn). Both return `esp_err_t`. New last argument `tile_src_order_t src_order` (new `enums_tile_blit.h`), default `TILE_SRC_FB_ORDER`.
+- Clipping is done once: tile rect, clip rect and screen are intersected before copying. Each row is then one `memcpy` (same byte order) or one word-wise byte swap (two pixels per 32-bit access, `__builtin_bswap16` for odd pixels) when the source is host order and the panel wants swapped pixels. No per-pixel bounds checks. Each blit marks its clipped destination rect dirty (`fb_mark_rect_dirty`).
+- Callers: `MWenv.cpp` (`Window::WinDraw()` tiled window body) and `wenv_background.cpp` (`draw_tiled()` fallback) no longer cast positions to `uint16_t`. `blit_tile()` had no callers.
+- Row run for the tiled background: `PsramBackgroundTile::build_row_run()` builds, for each tile row, that row repeated across the screen width (PSRAM, 16-byte aligned, `SCREEN_W * tileH * 2` B = 15,360 B for 32-row tiles). `blit_row_run()` copies one `memcpy` per screen row for a rect, grid anchored at (0, 0). `WenvBackground::bake_tile()` builds it after baking and swapping; `draw_tiled()` uses it when valid and falls back to per-tile blits otherwise. It is marked invalid if `lcd_byteswap` changed since the build.
+- Tile allocation: `heap_caps_aligned_alloc(16, SPIRAM | 8BIT)` instead of `heap_caps_malloc(SPIRAM | DMA)`. The PSRAM heap has no DMA capability in IDF 5.x (see `fb_core.c`), so the old request returned NULL and tiles fell back to solid color. Check on hardware.
+
+Where the assets live:
+- Background tiles (`pseudoframebuffer`) and row runs: PSRAM.
+- Framebuffer (back/front): PSRAM.
+- Icons (`icons/adafruit_icons.h`): `const` 1-bit bitmaps in flash, drawn by `icon_draw_1bit()` pixel by pixel (not through the tile blit). That loop is a candidate for PIE later, together with the word-wise swap.
+
+Why: the per-pixel loops paid loop overhead, index math and bounds checks for every pixel. Row `memcpy` moves whole rows; the row run removes the per-tile call overhead for a repeating background (one copy per screen row).
+
+Verification: host test `host_test/test_tile_blit_host.cpp` (22,500 random cases: negative/offscreen positions, both byte orders, odd 2-byte alignments, dirty coverage, row run) under ASan/UBSan/alignment sanitizers: 0 failures. `clang -fsyntax-only` with stub IDF headers: no new errors. Not built with ESP-IDF, not run on hardware.
