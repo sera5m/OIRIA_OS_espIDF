@@ -49,7 +49,10 @@ idf_component_register(
         "../hardware/drivers/abstraction_layers/al_scr.c"
         "../hardware/drivers/lcd/fb/fb_core.c"
         "../hardware/drivers/lcd/fb/fb_draw.c"
-        "../hardware/drivers/lcd/fb/fb_text.c"
+        "../hardware/drivers/lcd/fb/fb_text.c"           # public text calls
+        "../hardware/drivers/lcd/fb/fb_text_shape.c"     # string -> items
+        "../hardware/drivers/lcd/fb/fb_text_layout.c"    # items -> lines
+        "../hardware/drivers/lcd/fb/fb_text_raster.c"    # glyph modes, pixels
         "../hardware/drivers/lcd/lcd_spi_io/lcd_spi_io.c"
         "../hardware/drivers/lcd/st7789v2/st7789v2.c"
         # SSD1351 panel driver: ported to the fb/lcd_spi_io structure, not

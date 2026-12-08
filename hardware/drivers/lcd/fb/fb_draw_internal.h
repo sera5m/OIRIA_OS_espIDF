@@ -1,6 +1,6 @@
 #pragma once
 /* fb_draw_internal.h - helpers shared by the fb drawing files (fb_draw.c,
-   fb_text.c). Not for code outside hardware/drivers/lcd/fb: colors here are
+   fb_text_raster.c). Not for code outside hardware/drivers/lcd/fb: colors here are
    already in framebuffer order (lcd_color applied) and nothing is marked
    dirty. */
 #include <stdint.h>

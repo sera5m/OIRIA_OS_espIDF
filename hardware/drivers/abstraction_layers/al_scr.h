@@ -69,7 +69,8 @@ const ScreenConfig* screen_get_config(void);
 
 /* Stripe order of the selected panel (ScreenDriver.get_subpixel_order).
    SUBPIXEL_ORDER_NONE when no screen is selected or the driver has no
-   getter. The text renderer (fb_text.c) reads this on every text call. */
+   getter. The text renderer reads this once per layout (fb_text_layout.c)
+   and per image or measure call (fb_text.c). */
 subpixel_order_t screen_get_subpixel_order(void);
 /* Init the selected panel. */
 esp_err_t screen_init(void);

@@ -583,4 +583,4 @@ void fb_ngon(int cx, int cy, int r, uint8_t sides,
     mark_clipped(bx0, by0, bx1, by1);
 }
 
-/* Text (fb_draw_text, fb_text_axes, ...) is in fb_text.c. */
+/* Text (fb_draw_text, fb_text_axes, ...) is in fb_text*.c (fb_text_internal.h). */

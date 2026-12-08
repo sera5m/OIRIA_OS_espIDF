@@ -98,24 +98,24 @@ void fb_draw_ptext(
     }
 }*/
 
-/* The renderer is fb_draw_text_n (fb_text.c); this passes the string's
-   bytes and length. The two-pass glyph loop that was here (background
-   blocks, then column-by-column glyph bits) is replaced by the blitmap
-   renderer, which does the same two passes. */
+/* The renderer is fb_draw_text_n / fb_draw_text_box (fb_text.c); these
+   pass the string's bytes and length. The two-pass glyph loop that was
+   here (background blocks, then column-by-column glyph bits) is replaced
+   by the blitmap renderer, which does the same two passes. The style
+   struct replaces the old argument list (angle, color, size, transparency,
+   background flag and color, wrap length, font). */
 esp_err_t fb_draw_ptext(
-    uint8_t angle,
     int x, int y,
     const stdpsram::String& str,
-    uint16_t color,
-    uint8_t size,
-   // const uint8_t* font,
-    uint8_t transparency,
-    bool drawblocksforbackground,
-    uint16_t blockBackground_color,
-    uint16_t maxTLenBeforeAutoWrapToNextLine,
-    fontdata fdat
+    const fb_text_style_t* style
     ) {
-    (void)transparency; (void)maxTLenBeforeAutoWrapToNextLine;
-    return fb_draw_text_n(angle, x, y, str.data(), str.length(), color, size,
-                          drawblocksforbackground, blockBackground_color, fdat);
+    return fb_draw_text_n(x, y, str.data(), str.length(), style);
+}
+
+esp_err_t fb_draw_ptext_box(
+    int x, int y, int w, int h,
+    const stdpsram::String& str,
+    const fb_text_style_t* style
+    ) {
+    return fb_draw_text_box(x, y, w, h, str.data(), str.length(), style);
 }

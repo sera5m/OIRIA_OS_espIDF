@@ -10,11 +10,8 @@ void ui_label(int x, int y, const char* text,
               const ui_style_t* style, ui_font_size_t size)
 {
     if (!text || !style) return;
-    fontdata f = ui_font(size);
-    fb_draw_text(0, x, y, text,
-                 style->fg, 1,
-                 0, false, 0,
-                 0, f);
+    const fb_text_style_t st = fb_text_style(ui_font(size), style->fg);
+    fb_draw_text(x, y, text, &st);
 }
 
 void ui_bar(int x, int y, int w, int h,
@@ -49,10 +46,8 @@ void ui_button(int x, int y, int w, int h,
         int tx = x + s.pad;
         int ty = y + (h - fb_font_line_h(f)) / 2;
         if (ty < y) ty = y;
-        fb_draw_text(0, tx, ty, text,
-                     s.fg, 1,
-                     0, false, 0,
-                     0, f);
+        const fb_text_style_t st = fb_text_style(f, s.fg);
+        fb_draw_text(tx, ty, text, &st);
     }
 }
 

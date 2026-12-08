@@ -794,10 +794,12 @@ void AnimWorld::draw(const AwCamera& cam,
 
             int tx, ty;
             to_screen(cx, cy, tx, ty);
-            fb_draw_text(0, tx, ty, o.text,
-                         o.text_color ? o.text_color : o.color,
-                         o.text_size > 0 ? o.text_size : 1,
-                         0, true, 0x0000, 0, ft_AVR_classic_6x8);
+            fb_text_style_t st = fb_text_style(ft_AVR_classic_6x8,
+                                               o.text_color ? o.text_color : o.color);
+            st.size = o.text_size > 0 ? o.text_size : 1;
+            st.draw_bg = true;
+            st.bg_color = 0x0000;
+            fb_draw_text(tx, ty, o.text, &st);
         }
     }
 }

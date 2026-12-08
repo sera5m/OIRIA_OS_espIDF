@@ -59,8 +59,12 @@ static void bootloader_final_app() {
         screen_init();
         vTaskDelay(pdMS_TO_TICKS(100));
         fb_clear(0x0000);
-        fb_draw_text(4, 20, 80, "booting", 0xFFFF, 2,
-                     0, true, 0x0000, 40, ft_AVR_classic_6x8);
+        fb_text_style_t boot_st = fb_text_style(ft_AVR_classic_6x8, 0xFFFF);
+        boot_st.angle = FB_TEXT_ANGLE_90;
+        boot_st.size = 2;
+        boot_st.draw_bg = true;
+        boot_st.bg_color = 0x0000;
+        fb_draw_text(20, 80, "booting", &boot_st);
         vTaskDelay(pdMS_TO_TICKS(50));
         refreshScreen();
         vTaskDelay(pdMS_TO_TICKS(50));

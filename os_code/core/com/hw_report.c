@@ -11,6 +11,13 @@
  */
 static const char* TAG = "hw";
 
+/* One report line: the 6x8 font, no background. */
+static void report_line(int y, const char* s, uint16_t color)
+{
+    const fb_text_style_t st = fb_text_style(ft_AVR_classic_6x8, color);
+    fb_draw_text(4, y, s, &st);
+}
+
 void hw_report(void) {
     const char* degraded[16];
     const char* critical[16];
@@ -25,20 +32,20 @@ void hw_report(void) {
     printf("---\r\n");
 
     int y = 4;
-    fb_draw_text(0, 4, y, "hardware", 0xFFFF, 1, 0, false, 0, 20, ft_AVR_classic_6x8);
+    report_line(y, "hardware", 0xFFFF);
     y += 12;
     if (!nd && !nc) {
-        fb_draw_text(0, 4, y, "all present", 0x07E0, 1, 0, false, 0, 20, ft_AVR_classic_6x8);
+        report_line(y, "all present", 0x07E0);
         return;
     }
     for (int i = 0; i < nc && y < 220; ++i, y += 10) {
         char line[24];
         snprintf(line, sizeof(line), "! %s", critical[i]);
-        fb_draw_text(0, 4, y, line, 0xF800, 1, 0, false, 0, 20, ft_AVR_classic_6x8);
+        report_line(y, line, 0xF800);
     }
     for (int i = 0; i < nd && y < 220; ++i, y += 10) {
         char line[24];
         snprintf(line, sizeof(line), "~ %s", degraded[i]);
-        fb_draw_text(0, 4, y, line, 0xFFE0, 1, 0, false, 0, 20, ft_AVR_classic_6x8);
+        report_line(y, line, 0xFFE0);
     }
 }

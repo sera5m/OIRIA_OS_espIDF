@@ -848,9 +848,6 @@ void Window::paint_text() {
     int curLY = pad;
     int line_max_size = Tstate.size;
 
-    std::string draw_buf;
-    draw_buf.reserve(64);
-
     for (const auto& chunk : cachedChunks) {
         switch (chunk.kind) {
 
@@ -893,20 +890,17 @@ void Window::paint_text() {
                 winX, winY, winW, winH
             );
 
-            draw_buf.assign(content.c_str() + ref->offset, ref->length);
-
-            fb_draw_text(
-                (uint8_t)text_rot_flag,
-                sx, sy,
-                draw_buf.c_str(),
-                Tstate.color,
-                (uint8_t)Tstate.size,
-                0,
-                (Tstate.highlight_bg != 0),
-                Tstate.highlight_bg ? Tstate.highlight_bg : win_internal_color_background,
-                0,
-                w_font_info
-            );
+            // The run is drawn straight from `content` (bytes and length),
+            // so no per-run copy into a std::string any more. markup is off:
+            // window text has its own tags (tokenize), and an ESC byte in
+            // it is drawn as a control character, as before.
+            fb_text_style_t st = fb_text_style(w_font_info, Tstate.color);
+            st.angle = (uint8_t)text_rot_flag;
+            st.size = (uint8_t)Tstate.size;
+            st.draw_bg = (Tstate.highlight_bg != 0);
+            st.bg_color = Tstate.highlight_bg ? Tstate.highlight_bg : win_internal_color_background;
+            st.markup = false;
+            fb_draw_text_n(sx, sy, content.c_str() + ref->offset, ref->length, &st);
 
             curLX += run_px;
             if (curLX > max_local_x) {
@@ -985,10 +979,13 @@ void Window::paint() {
         fb_rect(true, 1, physX, physY, physW, dc.top_bar_height,
                 win_internal_color_border, win_internal_color_border);
         // (args were shifted: x went into `angle`, y into x, width into y)
-        fb_draw_text(0, physX + dc.top_bar_text_dx, physY + dc.top_bar_text_dy,
-                     Currentcfg.name,
-                     0xFFFF, 1, 0, true, 0x0000, physW - dc.top_bar_text_margin,
-                     w_font_info);
+        // One line in the bar: no box, so a long name does not wrap into
+        // the body (physW - margin was passed as a wrap width, never used).
+        fb_text_style_t st = fb_text_style(w_font_info, 0xFFFF);
+        st.draw_bg = true;
+        st.bg_color = 0x0000;
+        fb_draw_text(physX + dc.top_bar_text_dx, physY + dc.top_bar_text_dy,
+                     Currentcfg.name, &st);
     }
 
     // === 3. NORMAL OUTER BORDER (only if not borderless) ===
@@ -1356,7 +1353,10 @@ static void draw_toolbar_background(int x, int y, int width, int height, uint16_
 
 static void draw_toolbar_text(int x, int y, const char* text, uint16_t text_color) {
     if (!text || !text[0]) return;
-    fb_draw_text(0, x, y, text, text_color, 1, 0, true, 0x0000, 200, ui_font(UI_FONT_8));
+    fb_text_style_t st = fb_text_style(ui_font(UI_FONT_8), text_color);
+    st.draw_bg = true;
+    st.bg_color = 0x0000;
+    fb_draw_text(x, y, text, &st);
 }
 
 // NEW: Implementation in WindowManager class
@@ -1539,9 +1539,13 @@ void WindowManager::DrawToolBar() {
             static char truncated[32];
             strncpy(truncated, toolbar_text.c_str(), sizeof(truncated) - 4);
             strcat(truncated, "...");
-            fb_draw_text(0, text_x, text_y, truncated, 0xFFFF, 1, 0, true, 0x0000, bar_width - 4, ui_font(UI_FONT_8));
+            fb_text_style_t st = fb_text_style(ui_font(UI_FONT_8), 0xFFFF);
+            st.draw_bg = true;
+            fb_draw_text(text_x, text_y, truncated, &st);
         } else {
-            fb_draw_text(0, text_x, text_y, toolbar_text.c_str(), 0xFFFF, 1, 0, true, 0x0000, bar_width - 4, ui_font(UI_FONT_8));
+            fb_text_style_t st = fb_text_style(ui_font(UI_FONT_8), 0xFFFF);
+            st.draw_bg = true;
+            fb_draw_text(text_x, text_y, toolbar_text.c_str(), &st);
         }
     }
     

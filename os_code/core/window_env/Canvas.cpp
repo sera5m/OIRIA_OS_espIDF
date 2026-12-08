@@ -7,6 +7,7 @@
 #include "hardware/drivers/lcd/fonts/font_avr_classics.h"
 #include "hardware/drivers/lcd/fb/fb_draw.h"
 #include "hardware/drivers/lcd/fb/fb_draw_ptext.hpp"
+#include <string.h>
 
 static const char* TAG = "Canvas";
 
@@ -141,10 +142,15 @@ void Canvas::Draw() {
 
                 case SHAPE_TEXT:
                     if (shape->data) {
-                        fb_draw_text(0, screenBounds.x, screenBounds.y,
-                                     (const char*)shape->data,
-                                     shape->color, 1, 0, true, 0x0000,
-                                     screenBounds.w, ui_font(UI_FONT_8));
+                        // Wraps at the shape's width and stops at its
+                        // height (the width was passed before but not used).
+                        fb_text_style_t st = fb_text_style(ui_font(UI_FONT_8), shape->color);
+                        st.draw_bg = true;
+                        st.bg_color = 0x0000;
+                        const char* txt = (const char*)shape->data;
+                        fb_draw_text_box(screenBounds.x, screenBounds.y,
+                                         screenBounds.w, screenBounds.h,
+                                         txt, strlen(txt), &st);
                     }
                     break;
 

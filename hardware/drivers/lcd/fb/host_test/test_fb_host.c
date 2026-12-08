@@ -1,9 +1,9 @@
-// Host unit test for fb_core.c + fb_draw.c + fb_text.c. Not part of the firmware build.
+// Host unit test for fb_core.c + fb_draw.c + fb_text*.c. Not part of the firmware build.
 // From the repo root:
 //   (one line) cc -std=gnu11 -O1 -g -Wall -Wextra -fsanitize=address,undefined,alignment
 //      -fno-sanitize-recover=all -Ihardware/drivers/lcd/fb/host_test/stubs -I.
 //      hardware/drivers/lcd/fb/host_test/test_fb_host.c hardware/drivers/lcd/fb/host_test/stubs/al_scr_host_stub.c hardware/drivers/lcd/fb/fb_core.c
-//      hardware/drivers/lcd/fb/fb_draw.c hardware/drivers/lcd/fb/fb_text.c
+//      hardware/drivers/lcd/fb/fb_draw.c hardware/drivers/lcd/fb/fb_text*.c
 //      hardware/drivers/lcd/fb/lcd_color.c hardware/drivers/lcd/blitmap/blitmap.c -o /tmp/fb_test && /tmp/fb_test
 // Exit code 0 when every check passes. The FreeRTOS/IDF headers are
 // single-threaded stubs (host_test/stubs), so this checks logic, not timing.
@@ -19,6 +19,19 @@ int host_alloc_calls = 0;
 static int failures = 0;
 
 #define CHECK(c) do { if (!(c)) { failures++; printf("FAIL %s:%d: %s\n", __FILE__, __LINE__, #c); } } while (0)
+
+/* fb_draw_text with the checks' argument order (angle first, style fields
+   as arguments), so the expectations below read as before text step 2. */
+static esp_err_t draw_text_at(uint8_t angle, int x, int y, const char* s, uint16_t color,
+                              uint8_t size, bool bg_on, uint16_t bg, fontdata fd)
+{
+    fb_text_style_t st = fb_text_style(fd, color);
+    st.angle = angle;
+    st.size = size;
+    st.draw_bg = bg_on;
+    st.bg_color = bg;
+    return fb_draw_text(x, y, s, &st);
+}
 
 static fb_run_t g_runs[FB_MAX_RUNS];
 static uint16_t g_n = 0;
@@ -95,7 +108,7 @@ int main(void)
     CHECK(framebuffer == NULL && framebuffer_front == NULL);
     CHECK(!fb_ready());
     fb_clear(0xFFFF); fb_rect(true, 1, 0, 0, 10, 10, 1, 2); fb_circle(5, 5, 3, plain, 1, 2);
-    fb_draw_text(0, 0, 0, "x", 1, 1, 0, false, 0, 0, (fontdata){&solid_bm, false});
+    draw_text_at(0, 0, 0, "x", 1, 1, false, 0, (fontdata){&solid_bm, false});
     CHECK(fb_present() == ESP_ERR_INVALID_STATE);
     host_fail_alloc_at = 0;
 
@@ -184,10 +197,10 @@ int main(void)
     const uint8_t angles[4] = {0, 4, 8, 12};
     for (int i = 0; i < 4; i++) {
         reset_frame();
-        fb_draw_text(angles[i], 120, 140, "AB\n", 0xFFFF, 2, 0, false, 0, 0, fd);
+        draw_text_at(angles[i], 120, 140, "AB\n", 0xFFFF, 2, false, 0, fd);
         int a, b, c, d, e, f, g, h;
         CHECK(pix_bbox(0, &a, &b, &c, &d));
-        /* 2 glyphs drawn, but the AABB counts the '\n' cell too */
+        /* 2 glyphs drawn; the '\n' only starts an empty second line */
         CHECK(fb_text_rect_aabb(angles[i], 120, 140, 0, 0, 2 * 6, 8, 2, &e, &f, &g, &h));
         CHECK(a == e && b == f && c == g && d == h);
         fb_present_sync();

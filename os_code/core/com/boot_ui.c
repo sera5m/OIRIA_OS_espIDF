@@ -7,9 +7,12 @@
 #include "hardware/drivers/lcd/fonts/font_avr_classics.h"
 #include "hardware/drivers/abstraction_layers/al_scr.h"
 
-/* Left edge and wrap width (fb_draw_text maxTLen) of the boot log. */
+/* Left edge of the boot log, and the box the detail line wraps in (from
+   y 48 to just above the device lines at 72). */
 #define BOOT_UI_X       4
 #define BOOT_UI_WRAP_W  230
+#define BOOT_UI_DETAIL_Y 48
+#define BOOT_UI_DETAIL_H 22
 
 #define C_BG    0x0000
 #define C_GREEN 0x07E0
@@ -33,24 +36,41 @@ void boot_ui_begin(void)
     refreshScreen();
 }
 
+/* One boot-log line: the 6x8 font on C_BG blocks. */
+static void boot_text(int x, int y, const char* s, uint16_t color, uint8_t size)
+{
+    fb_text_style_t st = fb_text_style(ft_AVR_classic_6x8, color);
+    st.size = size;
+    st.draw_bg = true;
+    st.bg_color = C_BG;
+    fb_draw_text(x, y, s, &st);
+}
+
 static void draw_panel(const char* stage, const char* detail, bool ok)
 {
     if (!panel_ready) return;
 
     fb_clear(C_BG);
 
-    fb_draw_text(0, BOOT_UI_X, 6, "OIRIA OS", C_GREEN, 2, 0, true, C_BG, BOOT_UI_WRAP_W, ft_AVR_classic_6x8);
-    fb_draw_text(0, BOOT_UI_X, 28, stage, C_CYAN, 1, 0, true, C_BG, BOOT_UI_WRAP_W, ft_AVR_classic_6x8);
+    boot_text(BOOT_UI_X, 6, "OIRIA OS", C_GREEN, 2);
+    boot_text(BOOT_UI_X, 28, stage, C_CYAN, 1);
 
-    if (detail && detail[0])
-        fb_draw_text(0, BOOT_UI_X, 48, detail, C_WHITE, 1, 0, true, C_BG, BOOT_UI_WRAP_W, ft_AVR_classic_6x8);
+    // The detail wraps in its box (the wrap width was passed before but
+    // not used, so a long detail ran off the right edge).
+    if (detail && detail[0]) {
+        fb_text_style_t st = fb_text_style(ft_AVR_classic_6x8, C_WHITE);
+        st.draw_bg = true;
+        st.bg_color = C_BG;
+        fb_draw_text_box(BOOT_UI_X, BOOT_UI_DETAIL_Y, BOOT_UI_WRAP_W, BOOT_UI_DETAIL_H,
+                         detail, strlen(detail), &st);
+    }
 
     const char* st = ok ? "[OK]" : "[...]";
     uint16_t stcol = ok ? C_GREEN : C_GRAY;
-    fb_draw_text(0, 170, 28, st, stcol, 1, 0, true, C_BG, 60, ft_AVR_classic_6x8);
+    boot_text(170, 28, st, stcol, 1);
 
     for (int i = 0; i < device_count && i < MAX_DEV_LINES; ++i)
-        fb_draw_text(0, BOOT_UI_X, 72 + i * 14, device_lines[i], C_WHITE, 1, 0, true, C_BG, BOOT_UI_WRAP_W, ft_AVR_classic_6x8);
+        boot_text(BOOT_UI_X, 72 + i * 14, device_lines[i], C_WHITE, 1);
 
     refreshScreen();
 }

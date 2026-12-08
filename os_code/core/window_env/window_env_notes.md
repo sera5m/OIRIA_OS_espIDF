@@ -195,3 +195,19 @@ Changes:
 Why: the new fonts are not all 6 px wide, and some are variable width.
 
 Verification: syntax check of the changed files with stub IDF headers has the same errors as before the change (all from missing IDF headers in the stubs). Not built with ESP-IDF.
+
+
+December 08, 2026, 17:30 CST
+
+Goal: move every text call to the text step 2 API (`fb_text_style_t`, see `hardware/drivers/lcd/fb/fb_notes.md`).
+
+Changes:
+- `MWenv.cpp` `paint_text`: builds a style per run and calls `fb_draw_text_n` on the run's bytes in `content`. The per-run copy into a `std::string` (`draw_buf`) is gone. `markup` is off, because window text has its own tags and an ESC in it should stay a control character.
+- `MWenv.cpp` window title and `draw_toolbar_text()`: `fb_draw_text(x, y, text, &style)`, no box. The title was passed a wrap width (`physW - margin`) that was never used; it stays one line so a long name does not wrap into the body.
+- `MWenv.cpp` `DrawToolBar` text: argument change only (style instead of the argument list, same font, color, background, no wrap). Nothing else in the toolbar changed.
+- `Canvas.cpp` text shapes: `fb_draw_text_box` with the shape's screen bounds, so the text wraps at the shape width and stops at its height (the width was passed before and ignored).
+- `AnimWorld.cpp`, `ui_widgets.cpp` (`ui_label`, `ui_button`), `bootloader_final_app.snippet.cpp`: argument change only.
+
+Why: the old 11-argument `fb_draw_text` is removed.
+
+Verification: clang syntax check with the stub headers, no new errors against the previous commit. Not built with ESP-IDF, not run on hardware.

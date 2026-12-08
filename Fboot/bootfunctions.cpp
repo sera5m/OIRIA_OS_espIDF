@@ -211,9 +211,12 @@ sdmmc_card_t *card = nullptr;
     // -----------------------------
     fb_clear(0x0000);
 
-    fb_draw_text(4, 25, 169, "i2c scan", 0xF00F, 2,
-         0, true, 0x0000,
-          40, ft_AVR_classic_6x8);
+    fb_text_style_t title = fb_text_style(ft_AVR_classic_6x8, 0xF00F);
+    title.angle = FB_TEXT_ANGLE_90;
+    title.size = 2;
+    title.draw_bg = true;
+    title.bg_color = 0x0000;
+    fb_draw_text(25, 169, "i2c scan", &title);
 
     // Grid config - 4×4 = 16 circles, one per low nibble (v = 0-F)
     const int spacing_x = 32;
@@ -229,9 +232,12 @@ sdmmc_card_t *card = nullptr;
         // --- Draw superblock label "0xN-" ---
         char label_str[5] = "0x0-";
         label_str[2] = '0' + n;
-        fb_draw_text(4, 128, 169, label_str, 0xFFFF, 3,
-             0, true,
-             0x0000, 40, ft_AVR_classic_6x8);
+        fb_text_style_t label = fb_text_style(ft_AVR_classic_6x8, 0xFFFF);
+        label.angle = FB_TEXT_ANGLE_90;
+        label.size = 3;
+        label.draw_bg = true;
+        label.bg_color = 0x0000;
+        fb_draw_text(128, 169, label_str, &label);
 
         // --- Draw fresh 4×4 grid (all gray = pending) ---
         for (int i = 0; i < 16; ++i)

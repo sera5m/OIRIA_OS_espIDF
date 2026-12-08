@@ -367,34 +367,55 @@ static bool serial_read_line(char *buf, size_t cap, int *pos)
 // Draw (local LCD path)
 // ---------------------------------------------------------------------------
 
+/* Left edge, and the box the selected mode's description wraps in
+   (from its top at y 180 to just above the hint line at 260). */
+#define MODE_TEXT_X      4
+#define MODE_EXPL_Y      180
+#define MODE_EXPL_W      230
+#define MODE_EXPL_H      76
+
+/* One line of mode-screen text: the 6x8 font on black blocks. */
+static void mode_text(int x, int y, const char* s, uint16_t color, uint8_t size)
+{
+    fb_text_style_t st = fb_text_style(ft_AVR_classic_6x8, color);
+    st.size = size;
+    st.draw_bg = true;
+    st.bg_color = 0x0000;
+    fb_draw_text(x, y, s, &st);
+}
+
 static void draw_mode_screen(int sel, int seconds_left)
 {
     fb_clear(0x0000);
 
-    fb_draw_text(0, 4, 2, "MODE SELECT", 0xFFFF, 2,
-                 0, true, 0x0000, 240, ft_AVR_classic_6x8);
+    mode_text(MODE_TEXT_X, 2, "MODE SELECT", 0xFFFF, 2);
 
     char buf[64];
     snprintf(buf, sizeof(buf), "%d s  |  /bootseq on serial", seconds_left);
-    fb_draw_text(0, 4, 22, buf, 0x001F, 1,
-                 0, true, 0x0000, 240, ft_AVR_classic_6x8);
+    mode_text(MODE_TEXT_X, 22, buf, 0x001F, 1);
 
     int y = 48;
     for (int i = 0; i < MODE_COUNT; i++) {
         uint16_t col = (i == sel) ? 0xFFFF : 0x7BEF;
         char line[40];
         snprintf(line, sizeof(line), "%s %s", (i == sel) ? "[]" : "  ", modes[i].title);
-        fb_draw_text(0, 4, y, line, col, 2,
-                     0, true, 0x0000, 240, ft_AVR_classic_6x8);
+        mode_text(MODE_TEXT_X, y, line, col, 2);
         y += 24;
     }
 
-    // Bottom half: description of selected only.
-    fb_draw_text(0, 4, 180, modes[sel].expl, 0x001F, 1,
-                 0, true, 0x0000, 230, ft_AVR_classic_6x8);
+    // Bottom half: description of selected only. It wraps at word breaks
+    // in its box (230 was passed as a wrap width before but not used, so a
+    // long description ran off the right edge).
+    {
+        fb_text_style_t st = fb_text_style(ft_AVR_classic_6x8, 0x001F);
+        st.draw_bg = true;
+        st.bg_color = 0x0000;
+        const char* expl = modes[sel].expl;
+        fb_draw_text_box(MODE_TEXT_X, MODE_EXPL_Y, MODE_EXPL_W, MODE_EXPL_H,
+                         expl, strlen(expl), &st);
+    }
 
-    fb_draw_text(0, 4, 260, "scroll | click   or /bootseq", 0x7BEF, 1,
-                 0, true, 0x0000, 240, ft_AVR_classic_6x8);
+    mode_text(MODE_TEXT_X, 260, "scroll | click   or /bootseq", 0x7BEF, 1);
 
     refreshScreen();
 }
@@ -500,8 +521,7 @@ boot_role_t boot_mode_select_if_held(void)
     switch (chosen) {
         case MODE_SHUTDOWN:
             fb_clear(0x0000);
-            fb_draw_text(0, 20, 120, "shutting down", 0xFFFF, 2,
-                         0, true, 0x0000, 200, ft_AVR_classic_6x8);
+            mode_text(20, 120, "shutting down", 0xFFFF, 2);
             refreshScreen();
             serial_write("shutting down\r\n");
             vTaskDelay(pdMS_TO_TICKS(800));
@@ -509,10 +529,8 @@ boot_role_t boot_mode_select_if_held(void)
             break;
         case MODE_FLASH:
             fb_clear(0x0000);
-            fb_draw_text(0, 4, 100, "firmware flash", 0xFFFF, 2,
-                         0, true, 0x0000, 230, ft_AVR_classic_6x8);
-            fb_draw_text(0, 4, 130, "connect USB or another unit", 0x001F, 1,
-                         0, true, 0x0000, 230, ft_AVR_classic_6x8);
+            mode_text(MODE_TEXT_X, 100, "firmware flash", 0xFFFF, 2);
+            mode_text(MODE_TEXT_X, 130, "connect USB or another unit", 0x001F, 1);
             refreshScreen();
             serial_write("firmware flash: connect USB or another unit\r\n");
             commit_role_nvs(BOOT_ROLE_SOLO);

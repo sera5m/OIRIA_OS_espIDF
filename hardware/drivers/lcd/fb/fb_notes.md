@@ -13,6 +13,12 @@ Goal: split the old single-file ST7789V2 driver into a generic framebuffer layer
 | `fb_draw.h/.c` | drawing primitives, the color contract, rotated-text bounds |
 | `enums_fb_draw.h` | `shapefillpattern`, `text_modifier`, `fb_text_angle_t` |
 | `fb_draw_ptext.hpp/.cpp` | `fb_draw_text` for `stdpsram::String` (was the C++ add-on file) |
+| `fb_text.h`, `structs_fb_text.h`, `enums_fb_text.h` | text API, style / layout / config structs, text enums |
+| `fb_text.c` | public text calls: style, draw a layout, one-call draws, measuring, images |
+| `fb_text_shape.c` | string to items (glyphs, spaces, icons, line breaks, color changes) |
+| `fb_text_layout.c` | items to lines: wrap, line metrics, alignment |
+| `fb_text_raster.c` | draw context, glyph modes, clip/dirty bookkeeping |
+| `fb_text_internal.h` | what the four text files share (not for other code) |
 | `lcd_color.h/.c` | host order to framebuffer order (`lcd_color`, `lcd_swap_buffer`) |
 | `t_shapes.h` | shape list for `Canvas` |
 | `host_test/` | host unit test with stub IDF headers |
@@ -82,6 +88,45 @@ Changes:
 Why: the compositor needs pixel-exact visibility (8 px cells for the coverage map, exact edges from the mask) without each primitive knowing about windows.
 
 Verification: `host_test/test_fb_host.c` still passes. `os_code/core/window_env/host_test/test_compose_host.cpp` checks 400 random primitive draws and 200 rect splits against the mask (ASan/UBSan). Not built with ESP-IDF, not run on hardware.
+
+
+December 08, 2026, 17:30 CST
+
+Goal: text step 2. Split `fb_draw_text` into shape / layout / raster passes, and add word wrap in a box, alignment, color spans and inline icons, without per-frame work that grows faster than the string.
+
+Changes:
+- The old `fb_text.c` is four files (table above). `fb_text_raster.c` is the old geometry, context and glyph-mode code with the string walk taken out (`fbt_draw_view(c, view, gx, gy)` now takes the line position). The shaper replaces `glyph_iter_t`. The background and glyph passes are per line in `fb_text.c`.
+- New API (`fb_text.h`):
+  - `fb_text_style_t` (`structs_fb_text.h`): font, icons, color, bg_color, draw_bg, size, angle, align, wrap, line_gap, icon_gap, markup. `fb_text_style(font, color)` gives the defaults (commented per field); `FB_TEXT_STYLE_DEFAULT` for C initializers.
+  - `fb_text_layout(style, str, len, box_w, box_h, &layout)` and `fb_text_draw_layout(&layout, x, y)`. A layout can be kept and redrawn while the string, style and panel do not change. `layout.w_px / h_px` is the measured size.
+  - `fb_draw_text(x, y, str, style)`, `fb_draw_text_n(x, y, str, len, style)`, `fb_draw_text_box(x, y, w, h, str, len, style)`.
+  - Kept: `fb_draw_blitmap_image`, `fb_text_width` (now the widest line), `fb_font_line_h`, `fb_font_cell_w`, `fb_text_axes`, `fb_text_rect_aabb`, `fb_text_set_cfg`.
+  - Removed: the 11-argument `fb_draw_text` and the 10-argument `fb_draw_text_n`. `transparency` was 0 at every call site and never implemented; it is gone. The wrap length is now a real box width.
+- Line breaking (`fb_text_layout.c`): `'\n'` ends a line (it used to advance one blank cell). With a box width: `FB_TEXT_WRAP_WORD` breaks at the last space (the space is dropped from both lines), and a word wider than the box breaks between characters; `FB_TEXT_WRAP_CHAR` breaks before the character that does not fit; `FB_TEXT_WRAP_NONE` only at `'\n'`. Lines past the box height or `FB_TEXT_MAX_LINES` (24) are cut and `truncated` is set.
+- Alignment: left / center / right inside the box width, or inside the widest line without a box. Offsets are in font units, so centered subpixel text can sit on a subpixel.
+- Color spans (markup, on by default): `FB_TXT_COLOR("F800")` = ESC 'c' + 4 hex digits, `FB_TXT_RESET` = ESC 'r'. Each line records the color at its start, so a span carries over a wrap. An ESC that does not start a complete escape is skipped with zero width. With `markup = false` ESC is an ordinary control character (one cell), as before. The macros exist because `"\x1Bc..."` in C is one hex escape (`\x1BC...`), not ESC then `c`.
+- Inline icons: `style.icons` (a `blitmap_icon_set_t`, see blitmap_notes.md). Bottom on the baseline, line ascent = max(font baseline, tallest icon), advance = width + `icon_gap`, current span color, own draw mode.
+- Background (`draw_bg`): one box per line (line advance x line height) instead of one box per glyph; same pixels, fewer fills.
+- Callers: every `fb_draw_text` call moved to the style API (list in `os_code/core/window_env/window_env_notes.md` and `os_code/core/com/boot_display_notes.md`). `fb_draw_ptext` takes `(x, y, string, style)`; `fb_draw_ptext_box` added. Her commented-out loop in `fb_draw_ptext.cpp` is kept.
+- Enums in `enums_fb_text.h`: `fb_text_align_t`, `fb_text_wrap_t`, `fb_text_item_kind_t` (6 kinds), and `fb_glyph_mode_t` (moved from `enums_fb_draw.h`). Every switch on them has a logging default.
+
+Cost per draw: layout walks the string once with the shaper. On a wrap it does not re-measure: the last space is remembered with the line's width, ascent and color at that point and the width since, so the next line starts with its width known. The raster pass walks each line's byte range once. Total O(bytes) per draw; glyph lookup is the existing one-compare ASCII range plus a binary search for other ranges. The layout struct is about 0.5 KB on the caller's stack (24 lines x 20 B + header).
+
+Tradeoffs:
+- Layout then raster walks the string twice. A single fused pass could not center or right-align, and could not know a line's ascent (tall icon) before drawing its first glyph.
+- Fixed line array instead of a heap list: no allocation per frame; long text is cut and flagged. Raise `FB_TEXT_MAX_LINES` if a screen needs more.
+- Color as inline escapes instead of a span array: strings stay one C literal and work through `stdpsram::String`; the cost is that the string has to be parsed (once per pass).
+- After a word wrap, an icon's subpixel padding in the carried width is from its old position; in a subpixel line the carried width can be off by up to 2 subpixels per icon, which only shifts center/right alignment by less than one pixel. Left-aligned text and all non-subpixel text are exact.
+
+Why: the old renderer had one function that walked the string and drew; formatting had nowhere to go and the wrap argument was ignored at every call site.
+
+Verification: `blitmap/host_test/test_blitmap_host.c` (5243 checks, ASan/UBSan, byte swap on and off; build line in its header, now `fb_text*.c`):
+- line breaking: word, char, none, `'\n'`, line gap, box height, line limit, box in screen pixels at size 2, subpixel units at 0 and 90 degrees, bad arguments;
+- wrapped / aligned / background box text at 4 angles, sizes 1-2, two fonts, equal to each line drawn alone with the single-line call at its computed place; subpixel lines likewise;
+- color spans (also over a wrap), bad and short escapes, markup off;
+- icons at 4 angles and 2 sizes: normal and tall icon (baseline pushed down), span color on an icon, a 4 bpp icon in a 1 bpp line, no icon set (font fallback), icon in a subpixel line with RGB and BGR;
+- random clip boxes and masks with box text, dirty runs cover every written pixel.
+Mutations, each caught: center = left, color not carried over a wrap, no icon pixel rounding, ascent not grown by icons, break space kept on the line, icon not on the baseline, no background pass, reset to the wrong color, icon drawn in the line's mode, line gap ignored. `host_test/test_fb_host.c` and the compose test pass. The changed callers pass the clang syntax check against the stubs with no new errors (`img.cpp` stops at a missing JPEGDEC header in the stubs, before and after). Not built with ESP-IDF, not run on hardware.
 
 
 December 08, 2026, 16:30 CST
