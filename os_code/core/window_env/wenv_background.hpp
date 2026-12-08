@@ -8,7 +8,7 @@
 #include "esp_err.h"
 #include "freertos/FreeRTOS.h"
 
-#include "hardware/drivers/lcd/st7789v2/lcDriver.h"   // SCREEN_W, SCREEN_H, framebuffer
+#include "hardware/drivers/lcd/fb/fb_draw.h"   // SCREEN_W, SCREEN_H, framebuffer
 #include "os_code/core/window_env/ui/ui_style.h"
 #include "PsramBackgroundTile.hpp"
 #include "structs_window_env.h"
@@ -43,24 +43,24 @@ BgPalette wenv_bg_palette(const ui_style_t& style, const BgRampRoles& roles);
 // Damage
 // ---------------------------------------------------------------------------
 
-/* lcDriver double-buffers (framebuffer_swap() after every UpdateAll()), so a
-   pixel changed in one frame is missing from the other buffer. Every damaged
-   rect is therefore painted in this many consecutive frames. */
-constexpr uint8_t WENV_FB_BUFFER_AGE = 2;
 /* New damage rects kept per frame before they collapse into one full
    repaint. 8 covers a window move (up to 4 exposed bands) plus a hide. */
 constexpr uint8_t WENV_BG_DAMAGE_MAX = 8;
 
 /* Exposed-background tracker. State machine per rect:
      pending  added by any task (add / add_full), under a spinlock
-     active   moved in by begin_frame() with WENV_FB_BUFFER_AGE frames left;
-              painted by the compositor each frame, aged by end_frame()
-     dropped  when its frames run out, or when an opaque fullscreen window
-              covers it (end_frame(false))
-   Full damage follows the same path with its own age. It survives a covered
-   frame, because fullscreen end repaints everything anyway and the old
-   background behaved the same way. Overflowing either list becomes full
-   damage, which is always correct, only slower. */
+     active   moved in by begin_frame(); painted by the compositor this frame
+     dropped  by end_frame(), painted or not (an opaque fullscreen window
+              covered it: end_frame(false))
+   Each rect is painted in exactly one frame. The framebuffer layer keeps
+   the front buffer a copy of what the panel shows and copies only dirty
+   rects from the drawing buffer, so the drawing buffer always holds the
+   whole last frame. (The old driver swapped two buffers, which made every
+   rect need painting in two frames; that workaround is gone.)
+   Full damage survives a covered frame, because fullscreen end repaints
+   everything anyway and the old background behaved the same way.
+   Overflowing the list becomes full damage, which is always correct, only
+   slower. */
 class WenvBgDamage {
 public:
     /* Any task. */
@@ -70,8 +70,8 @@ public:
     /* Compositor task only. */
     void begin_frame();
     void end_frame(bool painted);
-    bool full() const { return full_age_ > 0; }
-    bool empty() const { return full_age_ == 0 && active_n_ == 0; }
+    bool full() const { return full_; }
+    bool empty() const { return !full_ && active_n_ == 0; }
     uint8_t count() const { return active_n_; }
     const WenvRect& rect(uint8_t i) const { return active_[i]; }
     /* True when r overlaps anything painted this frame. */
@@ -83,11 +83,9 @@ private:
     uint8_t  pending_n_    = 0;
     bool     pending_full_ = true;   // the first frame paints everything
 
-    static constexpr uint8_t ACTIVE_MAX = WENV_BG_DAMAGE_MAX * WENV_FB_BUFFER_AGE;
-    WenvRect active_[ACTIVE_MAX];
-    uint8_t  active_age_[ACTIVE_MAX] = {};
+    WenvRect active_[WENV_BG_DAMAGE_MAX];
     uint8_t  active_n_ = 0;
-    uint8_t  full_age_ = 0;
+    bool     full_     = false;
 };
 
 // ---------------------------------------------------------------------------

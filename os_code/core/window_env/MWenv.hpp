@@ -23,9 +23,9 @@
 #include "code_stuff/types.h"
 #include "hardware/drivers/lcd/fonts/font_basic_types.h"
 #include "hardware/drivers/lcd/fonts/font_avr_classics.h"
-#include "hardware/drivers/lcd/st7789v2/lcDriver.h"
-#include "hardware/drivers/lcd/st7789v2/lcdriverAddon.hpp"
-#include "hardware/drivers/lcd/st7789v2/t_shapes.h"
+#include "hardware/drivers/lcd/fb/fb_draw.h"
+#include "hardware/drivers/lcd/fb/fb_draw_ptext.hpp"
+#include "hardware/drivers/lcd/fb/t_shapes.h"
 #include "hardware/drivers/abstraction_layers/al_scr.h"
 #include "hardware/drivers/psram_std/psram_std.hpp"
 #include "os_code/core/rShell/enviroment/env_vars.h"
@@ -45,7 +45,6 @@
 
 extern volatile bool     g_display_dirty;
 extern volatile uint32_t g_last_display_time;
-extern SemaphoreHandle_t g_display_mutex;
 extern TaskHandle_t      core2TaskHandle;
 
 // ---------------------------------------------------------------------------

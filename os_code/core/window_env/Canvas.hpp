@@ -5,7 +5,7 @@
 #include <memory>
 #include <atomic>
 
-#include "hardware/drivers/lcd/st7789v2/t_shapes.h"
+#include "hardware/drivers/lcd/fb/t_shapes.h"
 #include "code_stuff/types.h" // s_bounds_16u
 #include "AnimWorld.hpp"
 

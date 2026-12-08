@@ -3,12 +3,13 @@
 #include <stdio.h>
 #include <string.h>
 
-/* Existing framebuffer primitives already used by stage_2_i2c_scan. */
-extern void fb_clear(uint16_t color);
-extern void fb_draw_text(int x, int y, int maxw, const char* s,
-                         uint16_t fg, int scale, int flags, bool opaque,
-                         uint16_t bg, int reserved, int font);
-extern void refreshScreen(void);
+#include "hardware/drivers/lcd/fb/fb_draw.h"
+#include "hardware/drivers/lcd/fonts/font_avr_classics.h"
+#include "hardware/drivers/abstraction_layers/al_scr.h"
+
+/* Left edge and wrap width (fb_draw_text maxTLen) of the boot log. */
+#define BOOT_UI_X       4
+#define BOOT_UI_WRAP_W  230
 
 #define C_BG    0x0000
 #define C_GREEN 0x07E0
@@ -38,18 +39,18 @@ static void draw_panel(const char* stage, const char* detail, bool ok)
 
     fb_clear(C_BG);
 
-    fb_draw_text(4, 6, 230, "OIRIA OS", C_GREEN, 2, 0, true, C_BG, 0, 0);
-    fb_draw_text(4, 28, 230, stage, C_CYAN, 1, 0, true, C_BG, 0, 0);
+    fb_draw_text(0, BOOT_UI_X, 6, "OIRIA OS", C_GREEN, 2, 0, true, C_BG, BOOT_UI_WRAP_W, ft_AVR_classic_6x8);
+    fb_draw_text(0, BOOT_UI_X, 28, stage, C_CYAN, 1, 0, true, C_BG, BOOT_UI_WRAP_W, ft_AVR_classic_6x8);
 
     if (detail && detail[0])
-        fb_draw_text(4, 48, 230, detail, C_WHITE, 1, 0, true, C_BG, 0, 0);
+        fb_draw_text(0, BOOT_UI_X, 48, detail, C_WHITE, 1, 0, true, C_BG, BOOT_UI_WRAP_W, ft_AVR_classic_6x8);
 
     const char* st = ok ? "[OK]" : "[...]";
     uint16_t stcol = ok ? C_GREEN : C_GRAY;
-    fb_draw_text(170, 28, 60, st, stcol, 1, 0, true, C_BG, 0, 0);
+    fb_draw_text(0, 170, 28, st, stcol, 1, 0, true, C_BG, 60, ft_AVR_classic_6x8);
 
     for (int i = 0; i < device_count && i < MAX_DEV_LINES; ++i)
-        fb_draw_text(4, 72 + i * 14, 230, device_lines[i], C_WHITE, 1, 0, true, C_BG, 0, 0);
+        fb_draw_text(0, BOOT_UI_X, 72 + i * 14, device_lines[i], C_WHITE, 1, 0, true, C_BG, BOOT_UI_WRAP_W, ft_AVR_classic_6x8);
 
     refreshScreen();
 }

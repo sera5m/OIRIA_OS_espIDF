@@ -10,6 +10,7 @@
 #include "nvs_flash.h"
 #include "esp_pm.h"
 #include "boot_ui.h"
+#include "hardware/drivers/abstraction_layers/al_scr.h"
 
 /* Existing stage entry points. Declarations only; definitions stay where they are. */
 extern esp_err_t stage_1_encoders(void);
@@ -204,6 +205,11 @@ static void run_state(dplbs_state_t s, dplbs_ctx_t* ctx) {
             device_table_dump();
             hw_report();
             if (s == DPLBS_S_SCREEN) {
+                /* Panel up, so boot_ui_* is visible. Before this, refreshScreen()
+                   had no driver and the boot log never reached the screen. */
+                esp_err_t serr = screen_set_driver(&onboard_screen_driver);
+                if (serr == ESP_OK) serr = screen_init();
+                if (serr != ESP_OK) ESP_LOGE(TAG, "screen: %s", esp_err_to_name(serr));
                 boot_ui_begin();
                 boot_ui_stage("[SCREEN]", "panel up", true);
             } else {

@@ -1,7 +1,7 @@
 #include "hw_report.h"
 #include "device_table.h"
 #include "esp_log.h"
-#include "hardware/drivers/lcd/st7789v2/lcDriver.h"
+#include "hardware/drivers/lcd/fb/fb_draw.h"
 #include "hardware/drivers/lcd/fonts/font_basic_types.h"
 #include <stdio.h>
 

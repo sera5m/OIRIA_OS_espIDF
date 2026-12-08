@@ -26,8 +26,10 @@
  
  #include "hardware/wiring/wiring.h"  // ← your pins!
  #include "hardware/drivers/abstraction_layers/al_scr.h"
- #include "hardware/drivers/lcd/st7789v2/lcDriver.h"
- #include "hardware/drivers/lcd/st7789v2/lcdriverAddon.hpp"
+ #include "hardware/drivers/lcd/fb/fb_draw.h"
+ #include "hardware/drivers/lcd/fb/fb_draw_ptext.hpp"
+ #include "hardware/drivers/lcd/st7789v2/st7789v2.h"
+ #include "Fboot/bootfunctions.hpp"   // own prototypes (C linkage, so dplbs.c links)
  #include "hardware/drivers/lcd/fonts/font_avr_classics.h"
  
  #include "hardware/drivers/psram_std/psram_std.hpp"
@@ -255,7 +257,7 @@ sdmmc_card_t *card = nullptr;
 
             boot_ui_scan_addr(addr);   // live dual-output address
 
-            uint16_t color = 0x08F1; // red = no device (default)
+            uint16_t color = 0xF800; // red = no device (default)  (was 0x08F1: a pre-swapped value; colors are host order now, fb_draw.h)
 
             if (addr >= 0x08 && addr <= 0x77)
             {
@@ -263,7 +265,7 @@ sdmmc_card_t *card = nullptr;
 
                 if (ret == ESP_OK)
                 {
-                    color = 0x02FF; // green = device found
+                    color = 0x07E0; // green = device found  (was 0x02FF, same reason)
                     ESP_LOGI(TAG, "✓ Found device at 0x%02X", addr);
                     char line[40];
                     snprintf(line, sizeof(line), "0x%02X  found  OK", addr);
@@ -302,22 +304,23 @@ sdmmc_card_t *card = nullptr;
 
  esp_err_t boot_stage2andaHalf(void){
     vTaskDelay(10);
-    framebuffer_alloc();
+    esp_err_t err = framebuffer_alloc();
     vTaskDelay(50);
-    return ESP_OK;
+    return err;
 }
 
  esp_err_t lcd_gpio_set(bool enable)
 {
+    // DC, RST and backlight are configured by st7789v2_attach() (DC through
+    // lcd_spi_io). This only sets the idle levels, or releases the pins.
     if (enable) {
         gpio_config_t io = {
             .pin_bit_mask = (1ULL << LCD_DC) | (1ULL << LCD_RST) | (1ULL << lcd_BL),
             .mode = GPIO_MODE_OUTPUT,
         };
-        ESP_ERROR_CHECK(gpio_config(&io));
+        esp_err_t err = gpio_config(&io);
+        if (err != ESP_OK) return err;
 
-        gpio_set_direction(SPI_CS_LCD, GPIO_MODE_OUTPUT);
-        gpio_set_level(SPI_CS_LCD, 1);
         gpio_set_level(LCD_RST, 1);
         gpio_set_level(LCD_DC, 0);
         gpio_set_level(lcd_BL, 1);
@@ -332,34 +335,11 @@ sdmmc_card_t *card = nullptr;
 
  esp_err_t lcd_spi_set(bool enable)
 {
-    if (enable) {
-        spi_bus_config_t lcd_bus = {
-            .mosi_io_num = SPI_MOSI,
-            .miso_io_num = -1,
-            .sclk_io_num = SPI_CLK,
-            .max_transfer_sz = (SCREEN_W * SCREEN_H * 2)+ 32,
-            .flags = SPICOMMON_BUSFLAG_MASTER | SPICOMMON_BUSFLAG_GPIO_PINS,
-            .isr_cpu_id = ESP_INTR_CPU_AFFINITY_AUTO,
-            .intr_flags = ESP_INTR_FLAG_IRAM,
-        };
-
-        spi_device_interface_config_t lcd_dev = {};
-        lcd_dev.clock_speed_hz = 76000000;
-        lcd_dev.mode = 0;
-        lcd_dev.spics_io_num = SPI_CS_LCD;
-        lcd_dev.queue_size = 3;
-        lcd_dev.flags = SPI_DEVICE_HALFDUPLEX | SPI_DEVICE_NO_DUMMY;
-
-        ESP_ERROR_CHECK(spi_bus_initialize(SPI3_HOST, &lcd_bus, SPI_DMA_CH_AUTO));
-        ESP_ERROR_CHECK(spi_bus_add_device(SPI3_HOST, &lcd_dev, &spi_lcd));
-    } else {
-        if (spi_lcd) {
-            ESP_ERROR_CHECK(spi_bus_remove_device(spi_lcd));
-            spi_lcd = NULL;
-        }
-        ESP_ERROR_CHECK(spi_bus_free(SPI3_HOST));
-    }
-    return ESP_OK;
+    // The panel driver owns its SPI bus (SPI3), device and DMA staging
+    // buffers: see st7789v2_cfg_default for the pins, clock (40 MHz) and
+    // transfer size. attach is idempotent, so the early mode-select screen
+    // and this stage can both call it.
+    return enable ? st7789v2_attach() : st7789v2_detach();
 }
 
  esp_err_t sd_spi_set(bool enable)
@@ -471,19 +451,22 @@ esp_err_t sd_remount(void)
 
 esp_err_t lcd_deinit(void)
 {
-    lcd_gpio_set(false);
-    lcd_spi_set(false);
+    // Bus first, then the pins (the old order reset the pins under a live device).
+    esp_err_t err = lcd_spi_set(false);
+    esp_err_t gerr = lcd_gpio_set(false);
     ESP_LOGI(TAG, "LCD deinitialized");
-    return ESP_OK;
+    return err != ESP_OK ? err : gerr;
 }
 
 esp_err_t lcd_reinit(void)
 {
-    lcd_deinit();
+    esp_err_t err = lcd_deinit();
+    if (err != ESP_OK) ESP_LOGW(TAG, "LCD deinit: %s", esp_err_to_name(err));
     vTaskDelay(pdMS_TO_TICKS(50));
-    lcd_gpio_set(true);
-    lcd_spi_set(true);
-    lcd_init_simple();
-    ESP_LOGI(TAG, "LCD reinitialized");
-    return ESP_OK;
+    err = lcd_gpio_set(true);
+    if (err == ESP_OK) err = lcd_spi_set(true);
+    if (err == ESP_OK) err = st7789v2_init();
+    if (err == ESP_OK) fb_mark_all_dirty();   // GRAM was cleared: resend everything
+    ESP_LOGI(TAG, "LCD reinitialized: %s", esp_err_to_name(err));
+    return err;
 }

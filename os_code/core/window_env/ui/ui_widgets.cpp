@@ -1,5 +1,5 @@
 #include "ui_widgets.h"
-#include "hardware/drivers/lcd/st7789v2/lcDriver.h"
+#include "hardware/drivers/lcd/fb/fb_draw.h"
 #include <math.h>
 
 #ifndef M_PI

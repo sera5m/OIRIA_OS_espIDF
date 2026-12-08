@@ -2,60 +2,102 @@
 #include <stddef.h>
 #include <stdbool.h>
 #include <stdint.h>
-#include <string.h>
-#include "driver/spi_master.h"
-#include "hardware/wiring/wiring.h"
-#include "hardware/drivers/lcd/fonts/font_basic_types.h"
+#include "esp_log.h"
 #include "hardware/drivers/abstraction_layers/al_scr.h"
-#include "hardware/drivers/lcd/st7789v2/lcDriver.h"
+#include "hardware/drivers/lcd/fb/fb_core.h"
+#include "hardware/drivers/lcd/fb/lcd_color.h"
+#include "hardware/drivers/lcd/st7789v2/st7789v2.h"
 #include "hardware/drivers/lcd/crt_rca_mono/crt_rm.h"
-#include "hardware/drivers/lcd/st7789v2/lcd_color.h"
+
+static const char* TAG = "al_scr";
 
 static const ScreenDriver *active_driver = NULL;
 
-static void crt_display_framebuffer(bool a, bool b)
+/* CRT matches host order, and scans the whole front buffer per present. */
+static esp_err_t crt_select(void)
 {
-    (void)a;
-    (void)b;
-    crt_rm_present();
+    lcd_set_byteswap(false);
+    return ESP_OK;
 }
 
-static void crt_refresh_screen(void)
+static esp_err_t crt_init(void)
 {
-    crt_rm_present();
+    crt_rm_init();
+    return crt_rm_running() ? ESP_OK : ESP_FAIL;
+}
+
+static esp_err_t crt_send(const uint16_t* front, const fb_run_t* runs, uint16_t n_runs)
+{
+    (void)runs;
+    (void)n_runs;
+    crt_rm_present(front);
+    return ESP_OK;
 }
 
 /* Driver instances */
 const ScreenDriver onboard_screen_driver = {
-    .display_framebuffer = lcd_fb_display_framebuffer,
-    .refresh_screen      = lcd_refresh_screen,
-    .byteswap            = true   // ST7789
+    .name   = "st7789v2",
+    .select = st7789v2_select,
+    .init   = st7789v2_init,
+    .send   = st7789v2_send_runs,
 };
 
 const ScreenDriver external_screen_driver = {
-    .display_framebuffer = crt_display_framebuffer,
-    .refresh_screen      = crt_refresh_screen,
-    .byteswap            = false  // CRT matches host order
+    .name   = "crt_rm",
+    .select = crt_select,
+    .init   = crt_init,
+    .send   = crt_send,
 };
 
-/* Select driver at runtime. Sets the color swap from the driver's flag. */
-void screen_set_driver(const ScreenDriver *driver)
+esp_err_t screen_set_driver(const ScreenDriver *driver)
 {
-    active_driver = driver;
-    if (driver) {
-        lcd_set_byteswap(driver->byteswap);
+    if (!driver) {
+        active_driver = NULL;
+        return fb_set_sink(NULL);
     }
+    esp_err_t err = driver->select ? driver->select() : ESP_OK;
+    if (err != ESP_OK) {
+        ESP_LOGE(TAG, "select %s: %s", driver->name, esp_err_to_name(err));
+        return err;
+    }
+    active_driver = driver;
+    /* The framebuffer was drawn for the previous byte order (or the
+       previous panel); resend all of it to the new one. */
+    fb_mark_all_dirty();
+    return fb_set_sink(driver->send);
 }
 
-/* Abstraction layer */
-void display_framebuffer(bool a, bool b)
+const ScreenDriver* screen_get_driver(void)
 {
-    if (active_driver && active_driver->display_framebuffer)
-        active_driver->display_framebuffer(a, b);
+    return active_driver;
 }
 
-void refreshScreen(void)
+esp_err_t screen_init(void)
 {
-    if (active_driver && active_driver->refresh_screen)
-        active_driver->refresh_screen();
+    if (!active_driver) return ESP_ERR_INVALID_STATE;
+    if (!active_driver->init) return ESP_OK;
+    esp_err_t err = active_driver->init();
+    if (err != ESP_OK) ESP_LOGE(TAG, "init %s: %s", active_driver->name, esp_err_to_name(err));
+    return err;
+}
+
+esp_err_t screen_present(void)
+{
+    return fb_present();
+}
+
+esp_err_t screen_push_service(uint32_t wait_ms)
+{
+    return fb_push_service(wait_ms);
+}
+
+esp_err_t refreshScreen(void)
+{
+    return fb_present_sync();
+}
+
+esp_err_t screen_full_refresh(void)
+{
+    fb_mark_all_dirty();
+    return fb_present_sync();
 }

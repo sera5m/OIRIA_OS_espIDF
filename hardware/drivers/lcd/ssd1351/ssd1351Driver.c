@@ -1,325 +1,175 @@
 /* ssd1351Driver.c
- * SSD1351 SPI driver matching the ST7789v2 state-machine style.
- * Key differences handled here:
+ * SSD1351 panel driver on lcd_spi_io. See ssd1351Driver.h.
+ * Key differences from the ST7789V2:
  * - Window set is 0x15 / 0x75 / 0x5C (8-bit coords)
- * - Pointer must be reloaded for every transfer
+ * - Pointer must be reloaded for every transfer (one window per run here)
  * - Lower max safe SPI speed
- * - Smaller chunk size for partial updates
  * - RGB565 GDDRAM, horizontal increment default
  */
 #include "ssd1351Driver.h"
+
 #include "esp_log.h"
-#include "esp_heap_caps.h"
 #include "driver/gpio.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
-#include "freertos/semphr.h"
-#include <string.h>
-#include "esp_task_wdt.h"
+#include "hardware/wiring/wiring.h"
+#include "hardware/drivers/lcd/fb/lcd_color.h"
+#include "hardware/drivers/lcd/lcd_spi_io/lcd_spi_io.h"
 
-#define TAG "SSD1351"
-#define SAFE_ROWS_PER_CHUNK SSD1351_SAFE_ROWS_PER_CHUNK
-#define SCREEN_W SSD1351_W
-#define SCREEN_H SSD1351_H
+static const char* TAG = "ssd1351";
 
-uint16_t *framebuffer = NULL;
-uint16_t *framebuffer_front = NULL;
-uint16_t *framebuffer_back = NULL;
-bool framebuffer_allocd = false;
+#define SSD1351_INIT_MAX_PARAMS 3
+#define SSD1351_GPIO_LOW  0
+#define SSD1351_GPIO_HIGH 1
 
-static uint8_t changed_rows_bitmask[(SCREEN_H + 7) / 8];
-static SemaphoreHandle_t fb_mutex = NULL;
+const ssd1351_cfg_t ssd1351_cfg_default = {
+    .host          = SPI3_HOST,      /* same bus as the onboard LCD would use */
+    .pin_mosi      = SPI_MOSI,
+    .pin_sclk      = SPI_CLK,
+    .pin_cs        = SPI_CS_LCD,
+    .pin_dc        = LCD_DC,
+    .pin_rst       = LCD_RST,
+    .spi_clock_hz  = 15000000,       /* as before (~10-15 MHz safe); the S3 gives 80/6 = 13.3 MHz */
+    .spi_mode      = 0,
+    .staging_bytes = SSD1351_W * sizeof(uint16_t) * 16,   /* 16 panel rows, 4 KB */
+    .staging_count = 2,              /* ping-pong */
+    .reset_low_ms   = 20,            /* as before */
+    .reset_wait_ms  = 120,           /* as before */
+    .dispon_wait_ms = 50,            /* as before */
+    .clear_color    = 0x0000,        /* black */
+};
 
-static inline void mark_rows_dirty(int y0, int y1)
+typedef struct {
+    uint8_t cmd;
+    uint8_t n;
+    uint8_t p[SSD1351_INIT_MAX_PARAMS];
+} ssd1351_init_cmd_t;
+
+/* Sequence from the old lcd_init_simple(), unchanged. */
+static const ssd1351_init_cmd_t s_init_seq[] = {
+    { SSD1351_CMD_COMMANDLOCK,    1, {0x12} },
+    { SSD1351_CMD_COMMANDLOCK,    1, {0xB1} },
+    { SSD1351_CMD_DISPLAYOFF,     0, {0} },
+    { SSD1351_CMD_CLOCKDIV,       1, {0xF1} },
+    { SSD1351_CMD_MUXRATIO,       1, {0x7F} },
+    { SSD1351_CMD_SETREMAP,       1, {0x74} },
+    { SSD1351_CMD_STARTLINE,      1, {0x00} },
+    { SSD1351_CMD_DISPLAYOFFSET,  1, {0x00} },
+    { SSD1351_CMD_SETGPIO,        1, {0x00} },
+    { SSD1351_CMD_FUNCTIONSEL,    1, {0x01} },
+    { SSD1351_CMD_PRECHARGE,      1, {0x32} },
+    { SSD1351_CMD_PRECHARGELEVEL, 1, {0x1F} },
+    { SSD1351_CMD_VCOMH,          1, {0x05} },
+    { SSD1351_CMD_NORMALDISPLAY,  0, {0} },
+    { SSD1351_CMD_CONTRASTABC,    3, {0xC8, 0x80, 0xC8} },
+    { SSD1351_CMD_CONTRASTMASTER, 1, {0x0F} },
+    { SSD1351_CMD_SETVSL,         3, {0xA0, 0xB5, 0x55} },
+    { SSD1351_CMD_PRECHARGE2,     1, {0x01} },
+    { SSD1351_CMD_DISPLAYENHANCE, 3, {0xA4, 0x00, 0x00} },
+};
+
+static lcd_spi_io_t s_io;
+static dev_sm_t     s_state = DEV_SM_IDLE;
+
+static void delay_ms(uint32_t ms)
 {
-    if (y0 < 0) y0 = 0;
-    if (y1 >= SCREEN_H) y1 = SCREEN_H - 1;
-    if (y0 > y1) return;
-
-    int byte0 = y0 / 8;
-    int byte1 = y1 / 8;
-
-    if (byte0 == byte1) {
-        changed_rows_bitmask[byte0] |= ((0xFFu << (y0 % 8)) & (0xFFu >> (7 - (y1 % 8))));
-    } else {
-        changed_rows_bitmask[byte0] |= (0xFFu << (y0 % 8));
-        for (int i = byte0 + 1; i < byte1; i++)
-            changed_rows_bitmask[i] = 0xFF;
-        changed_rows_bitmask[byte1] |= (0xFFu >> (7 - (y1 % 8)));
-    }
+    TickType_t t = pdMS_TO_TICKS(ms);
+    if (ms > 0 && t == 0) t = 1;
+    vTaskDelay(t);
 }
 
-static inline void mark_all_dirty(bool dirty)
-{
-    memset(changed_rows_bitmask, dirty ? 0xFF : 0x00, sizeof(changed_rows_bitmask));
-}
+dev_sm_t ssd1351_state(void) { return s_state; }
 
-static inline void fill_row32(uint16_t* dst, int width, uint16_t color)
+esp_err_t ssd1351_attach(void)
 {
-    if (width <= 0) return;
-    uint32_t c32 = ((uint32_t)color << 16) | color;
-    uint32_t* d32 = (uint32_t*)dst;
-    int words = width / 2;
-    for (int i = 0; i < words; i++) d32[i] = c32;
-    if (width & 1) dst[width - 1] = color;
-}
-
-void framebuffer_alloc(void)
-{
-    if (framebuffer_allocd) return;
-    size_t sz = SCREEN_W * SCREEN_H * sizeof(uint16_t);
-    if (!fb_mutex) fb_mutex = xSemaphoreCreateMutex();
-    framebuffer_front = (uint16_t*)heap_caps_malloc(sz, MALLOC_CAP_SPIRAM | MALLOC_CAP_DMA);
-    framebuffer_back  = (uint16_t*)heap_caps_malloc(sz, MALLOC_CAP_SPIRAM | MALLOC_CAP_DMA);
-    if (!framebuffer_front || !framebuffer_back) {
-        ESP_LOGE(TAG, "Framebuffer alloc failed");
-        return;
-    }
-    memset(framebuffer_front, 0, sz);
-    memset(framebuffer_back, 0, sz);
-    framebuffer = framebuffer_back;
-    framebuffer_allocd = true;
-    ESP_LOGI(TAG, "SSD1351 double FB allocated (%zu KB)", (sz * 2) / 1024);
-}
-
-void framebuffer_swap(void)
-{
-    if (!fb_mutex) return;
-    xSemaphoreTake(fb_mutex, portMAX_DELAY);
-    uint16_t *tmp = framebuffer_front;
-    framebuffer_front = framebuffer_back;
-    framebuffer_back = tmp;
-    framebuffer = framebuffer_back;
-    xSemaphoreGive(fb_mutex);
-}
-
-bool framebuffer_delete(void)
-{
-    if (!framebuffer_allocd) return false;
-    free(framebuffer_front);
-    free(framebuffer_back);
-    framebuffer_front = framebuffer_back = framebuffer = NULL;
-    framebuffer_allocd = false;
-    return true;
-}
-
-void fb_clear(uint16_t color)
-{
-    if (!framebuffer) return;
-    uint32_t c32 = ((uint32_t)color << 16) | color;
-    uint32_t* p = (uint32_t*)framebuffer;
-    for (size_t i = 0; i < (SCREEN_W * SCREEN_H) / 2; i++) p[i] = c32;
-    mark_all_dirty(true);
-}
-
-static esp_err_t lcd_cmd(uint8_t cmd)
-{
-    spi_transaction_t t = {
-        .length = 8,
-        .flags = SPI_TRANS_USE_TXDATA,
-        .tx_data = {cmd}
+    if (s_io.open) return ESP_OK;
+    const ssd1351_cfg_t* c = &ssd1351_cfg_default;
+    gpio_config_t io = { .pin_bit_mask = 1ULL << c->pin_rst, .mode = GPIO_MODE_OUTPUT };
+    esp_err_t err = gpio_config(&io);
+    if (err != ESP_OK) return err;
+    gpio_set_level(c->pin_rst, SSD1351_GPIO_HIGH);
+    const lcd_spi_io_cfg_t ioc = {
+        .host = c->host, .pin_mosi = c->pin_mosi, .pin_sclk = c->pin_sclk,
+        .pin_cs = c->pin_cs, .pin_dc = c->pin_dc, .clock_hz = c->spi_clock_hz,
+        .spi_mode = c->spi_mode, .staging_bytes = c->staging_bytes,
+        .staging_count = c->staging_count, .init_bus = true,
     };
-    gpio_set_level(LCD_DC, 0);
-    return spi_device_polling_transmit(spi_lcd, &t);
+    err = lcd_spi_io_open(&s_io, &ioc);
+    s_state = (err == ESP_OK) ? DEV_SM_PROBE : DEV_SM_ERROR;
+    return err;
 }
 
-static esp_err_t lcd_data(uint8_t data)
+esp_err_t ssd1351_detach(void)
 {
-    spi_transaction_t t = {
-        .length = 8,
-        .flags = SPI_TRANS_USE_TXDATA,
-        .tx_data = {data}
-    };
-    gpio_set_level(LCD_DC, 1);
-    return spi_device_polling_transmit(spi_lcd, &t);
+    esp_err_t err = lcd_spi_io_close(&s_io);
+    s_state = DEV_SM_IDLE;
+    return err;
 }
 
-static esp_err_t lcd_data_bulk(const void* data, size_t len)
+/* SSD1351 65K mode takes the high byte first, like the ST7789V2 default. */
+esp_err_t ssd1351_select(void)
 {
-    if (len == 0) return ESP_OK;
-    spi_transaction_t t = {
-        .length = len * 8,
-        .tx_buffer = data,
-        .flags = 0
-    };
-#ifdef SPI_TRANS_DMA_USE_PSRAM
-    t.flags |= SPI_TRANS_DMA_USE_PSRAM;
-#endif
-    gpio_set_level(LCD_DC, 1);
-    return spi_device_polling_transmit(spi_lcd, &t);
+    lcd_set_byteswap(true);
+    return ESP_OK;
 }
 
-static void lcd_set_window(uint8_t x0, uint8_t y0, uint8_t x1, uint8_t y1)
+static esp_err_t set_window(uint8_t x0, uint8_t y0, uint8_t x1, uint8_t y1)
 {
-    uint8_t buf[2];
-    lcd_cmd(SSD1351_CMD_SETCOLUMN);
-    buf[0] = x0; buf[1] = x1;
-    lcd_data_bulk(buf, 2);
-    lcd_cmd(SSD1351_CMD_SETROW);
-    buf[0] = y0; buf[1] = y1;
-    lcd_data_bulk(buf, 2);
-    lcd_cmd(SSD1351_CMD_WRITERAM);
+    uint8_t p[2] = { x0, x1 };
+    esp_err_t err = lcd_spi_io_cmd(&s_io, SSD1351_CMD_SETCOLUMN, p, sizeof(p), false);
+    if (err != ESP_OK) return err;
+    p[0] = y0; p[1] = y1;
+    err = lcd_spi_io_cmd(&s_io, SSD1351_CMD_SETROW, p, sizeof(p), false);
+    if (err != ESP_OK) return err;
+    return lcd_spi_io_cmd(&s_io, SSD1351_CMD_WRITERAM, NULL, 0, true);
 }
 
-void lcd_init_simple(void)
+esp_err_t ssd1351_init(void)
 {
-    gpio_set_level(LCD_RST, 0);
-    vTaskDelay(pdMS_TO_TICKS(20));
-    gpio_set_level(LCD_RST, 1);
-    vTaskDelay(pdMS_TO_TICKS(120));
+    esp_err_t err = ssd1351_attach();
+    if (err != ESP_OK) return err;
+    const ssd1351_cfg_t* c = &ssd1351_cfg_default;
 
-    lcd_cmd(SSD1351_CMD_COMMANDLOCK); lcd_data(0x12);
-    lcd_cmd(SSD1351_CMD_COMMANDLOCK); lcd_data(0xB1);
-    lcd_cmd(SSD1351_CMD_DISPLAYOFF);
+    gpio_set_level(c->pin_rst, SSD1351_GPIO_LOW);
+    delay_ms(c->reset_low_ms);
+    gpio_set_level(c->pin_rst, SSD1351_GPIO_HIGH);
+    delay_ms(c->reset_wait_ms);
 
-    lcd_cmd(SSD1351_CMD_CLOCKDIV);     lcd_data(0xF1);
-    lcd_cmd(SSD1351_CMD_MUXRATIO);     lcd_data(0x7F);
-    lcd_cmd(SSD1351_CMD_SETREMAP);     lcd_data(0x74);
-    lcd_cmd(SSD1351_CMD_STARTLINE);    lcd_data(0x00);
-    lcd_cmd(SSD1351_CMD_DISPLAYOFFSET);lcd_data(0x00);
-    lcd_cmd(SSD1351_CMD_SETGPIO);      lcd_data(0x00);
-    lcd_cmd(SSD1351_CMD_FUNCTIONSEL);  lcd_data(0x01);
-    lcd_cmd(SSD1351_CMD_PRECHARGE);    lcd_data(0x32);
-    lcd_cmd(SSD1351_CMD_PRECHARGELEVEL); lcd_data(0x1F);
-    lcd_cmd(SSD1351_CMD_VCOMH);        lcd_data(0x05);
-    lcd_cmd(SSD1351_CMD_NORMALDISPLAY);
-    lcd_cmd(SSD1351_CMD_CONTRASTABC);  lcd_data(0xC8); lcd_data(0x80); lcd_data(0xC8);
-    lcd_cmd(SSD1351_CMD_CONTRASTMASTER); lcd_data(0x0F);
-    lcd_cmd(SSD1351_CMD_SETVSL);       lcd_data(0xA0); lcd_data(0xB5); lcd_data(0x55);
-    lcd_cmd(SSD1351_CMD_PRECHARGE2);   lcd_data(0x01);
-    lcd_cmd(SSD1351_CMD_DISPLAYENHANCE); lcd_data(0xA4); lcd_data(0x00); lcd_data(0x00);
-
-    lcd_cmd(SSD1351_CMD_DISPLAYON);
-    vTaskDelay(pdMS_TO_TICKS(50));
-    ESP_LOGI(TAG, "SSD1351 init done (SPI max ~%d Hz)", SSD1351_SPI_HZ);
-}
-
-void lcd_refresh_screen(void)
-{
-    lcd_fb_display_framebuffer(true, false);
-}
-
-void lcd_fb_display_framebuffer(bool only_delta, bool cope_mode)
-{
-    (void)cope_mode;
-    if (!framebuffer_front) return;
-
-    if (xSemaphoreTake(fb_mutex, pdMS_TO_TICKS(150)) != pdTRUE) {
-        ESP_LOGW(TAG, "Mutex timeout");
-        return;
+    err = lcd_spi_io_begin(&s_io);
+    for (size_t i = 0; err == ESP_OK && i < sizeof(s_init_seq) / sizeof(s_init_seq[0]); ++i)
+        err = lcd_spi_io_cmd(&s_io, s_init_seq[i].cmd, s_init_seq[i].p, s_init_seq[i].n, false);
+    /* Clear GDDRAM before display on. */
+    if (err == ESP_OK) err = set_window(0, 0, SSD1351_W - 1, SSD1351_H - 1);
+    if (err == ESP_OK) err = lcd_spi_io_stream_fill(&s_io, c->clear_color, (size_t)SSD1351_W * SSD1351_H);
+    if (err == ESP_OK) err = lcd_spi_io_cmd(&s_io, SSD1351_CMD_DISPLAYON, NULL, 0, false);
+    esp_err_t end = lcd_spi_io_end(&s_io);
+    if (err == ESP_OK) err = end;
+    if (err != ESP_OK) {
+        ESP_LOGE(TAG, "init failed: %s", esp_err_to_name(err));
+        s_state = DEV_SM_ERROR;
+        return err;
     }
-
-    uint16_t *display_buffer = framebuffer_front;
-    const uint32_t row_bytes = SCREEN_W * 2;
-
-    if (!only_delta) {
-        for (int y = 0; y < SCREEN_H; y += SAFE_ROWS_PER_CHUNK) {
-            int rows = SAFE_ROWS_PER_CHUNK;
-            if (y + rows > SCREEN_H) rows = SCREEN_H - y;
-            lcd_set_window(0, (uint8_t)y, SCREEN_W - 1, (uint8_t)(y + rows - 1));
-            lcd_data_bulk(&display_buffer[y * SCREEN_W], rows * row_bytes);
-            if ((y % (SAFE_ROWS_PER_CHUNK * 4)) == 0) {
-                xSemaphoreGive(fb_mutex);
-                vTaskDelay(pdMS_TO_TICKS(1));
-                esp_task_wdt_reset();
-                xSemaphoreTake(fb_mutex, portMAX_DELAY);
-            }
-        }
-        mark_all_dirty(false);
-    } else {
-        int y = 0;
-        while (y < SCREEN_H) {
-            if (!(changed_rows_bitmask[y/8] & (1u << (y%8)))) {
-                y++;
-                continue;
-            }
-            int y_start = y;
-            while (y < SCREEN_H &&
-                   (changed_rows_bitmask[y/8] & (1u << (y%8))) &&
-                   (y - y_start < SAFE_ROWS_PER_CHUNK)) {
-                y++;
-            }
-            int rows = y - y_start;
-            lcd_set_window(0, (uint8_t)y_start, SCREEN_W - 1, (uint8_t)(y_start + rows - 1));
-            lcd_data_bulk(&display_buffer[y_start * SCREEN_W], rows * row_bytes);
-            for (int i = y_start; i < y; i++)
-                changed_rows_bitmask[i/8] &= ~(1u << (i%8));
-            if (rows > 2) {
-                vTaskDelay(pdMS_TO_TICKS(1));
-                esp_task_wdt_reset();
-            }
-        }
-    }
-    xSemaphoreGive(fb_mutex);
+    delay_ms(c->dispon_wait_ms);
+    s_state = DEV_SM_READY;
+    ESP_LOGI(TAG, "SSD1351 init done (%u Hz)", (unsigned)lcd_spi_io_actual_hz(&s_io));
+    return ESP_OK;
 }
 
-void fb_rect(bool isfilled, uint16_t borderThickness,
-             int x, int y, int w, int h,
-             uint16_t color, uint16_t secondarycolor)
+esp_err_t ssd1351_send_runs(const uint16_t* front, const fb_run_t* runs, uint16_t n_runs)
 {
-    if (x < 0) { w += x; x = 0; }
-    if (y < 0) { h += y; y = 0; }
-    if (x + w > SCREEN_W) w = SCREEN_W - x;
-    if (y + h > SCREEN_H) h = SCREEN_H - y;
-    if (w <= 0 || h <= 0) return;
-    if (borderThickness * 2 > w) borderThickness = w / 2;
-    if (borderThickness * 2 > h) borderThickness = h / 2;
-    if (borderThickness > 0) {
-        for (int py = y; py < y + borderThickness; py++)
-            fill_row32(&framebuffer[py * SCREEN_W + x], w, secondarycolor);
-        for (int py = y + h - borderThickness; py < y + h; py++)
-            fill_row32(&framebuffer[py * SCREEN_W + x], w, secondarycolor);
-        for (int py = y + borderThickness; py < y + h - borderThickness; py++) {
-            uint16_t* row = &framebuffer[py * SCREEN_W];
-            for (int i = 0; i < borderThickness; i++) {
-                row[x + i] = secondarycolor;
-                row[x + w - borderThickness + i] = secondarycolor;
-            }
-        }
+    if (s_state != DEV_SM_READY) return ESP_ERR_INVALID_STATE;
+    if (!front || (n_runs && !runs)) return ESP_ERR_INVALID_ARG;
+    esp_err_t err = lcd_spi_io_begin(&s_io);
+    if (err != ESP_OK) return err;
+    for (uint16_t i = 0; i < n_runs && err == ESP_OK; ++i) {
+        /* Crop to the panel. */
+        if (runs[i].x0 >= SSD1351_W || runs[i].y0 >= SSD1351_H) continue;
+        const int x1 = runs[i].x1 < SSD1351_W ? runs[i].x1 : SSD1351_W - 1;
+        const int y1 = runs[i].y1 < SSD1351_H ? runs[i].y1 : SSD1351_H - 1;
+        err = set_window((uint8_t)runs[i].x0, (uint8_t)runs[i].y0, (uint8_t)x1, (uint8_t)y1);
+        if (err == ESP_OK)
+            err = lcd_spi_io_stream_rect(&s_io, front, SCREEN_W, runs[i].x0, runs[i].y0, x1, y1);
     }
-    if (isfilled) {
-        int fx = x + borderThickness, fy = y + borderThickness;
-        int fw = w - borderThickness * 2, fh = h - borderThickness * 2;
-        if (fw > 0 && fh > 0) {
-            for (int py = fy; py < fy + fh; py++)
-                fill_row32(&framebuffer[py * SCREEN_W + fx], fw, color);
-        }
-    }
-    mark_rows_dirty(y, y + h - 1);
-}
-
-void fb_line(int x0, int y0, int x1, int y1, uint16_t color)
-{
-    int dx = abs(x1 - x0), sx = x0 < x1 ? 1 : -1;
-    int dy = -abs(y1 - y0), sy = y0 < y1 ? 1 : -1;
-    int err = dx + dy;
-    int miny = y0 < y1 ? y0 : y1;
-    int maxy = y0 > y1 ? y0 : y1;
-    while (1) {
-        if (x0 >= 0 && x0 < SCREEN_W && y0 >= 0 && y0 < SCREEN_H)
-            framebuffer[y0 * SCREEN_W + x0] = color;
-        if (x0 == x1 && y0 == y1) break;
-        int e2 = 2 * err;
-        if (e2 >= dy) { err += dy; x0 += sx; }
-        if (e2 <= dx) { err += dx; y0 += sy; }
-    }
-    mark_rows_dirty(miny, maxy);
-}
-
-void fb_draw_bitmap(int dst_x, int dst_y, int w, int h, const uint16_t* bitmap)
-{
-    if (!framebuffer || !bitmap) return;
-    int start_x = dst_x < 0 ? 0 : dst_x;
-    int start_y = dst_y < 0 ? 0 : dst_y;
-    int end_x = (dst_x + w > SCREEN_W) ? SCREEN_W : dst_x + w;
-    int end_y = (dst_y + h > SCREEN_H) ? SCREEN_H : dst_y + h;
-    if (start_x >= end_x || start_y >= end_y) return;
-    for (int y = start_y; y < end_y; y++) {
-        int sy = y - dst_y;
-        if (sy < 0 || sy >= h) continue;
-        uint16_t* dst = &framebuffer[y * SCREEN_W + start_x];
-        const uint16_t* src = &bitmap[sy * w + (start_x - dst_x)];
-        memcpy(dst, src, (end_x - start_x) * sizeof(uint16_t));
-    }
-    mark_rows_dirty(start_y, end_y - 1);
+    esp_err_t end = lcd_spi_io_end(&s_io);
+    return err != ESP_OK ? err : end;
 }

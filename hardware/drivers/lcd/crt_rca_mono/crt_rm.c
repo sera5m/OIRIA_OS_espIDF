@@ -13,7 +13,7 @@
 #include "freertos/FreeRTOS.h"
 #include "freertos/semphr.h"
 #include "freertos/task.h"
-#include "hardware/drivers/lcd/st7789v2/lcDriver.h"
+#include "hardware/drivers/lcd/fb/structs_fb.h"
 #include "soc/soc_caps.h"
 
 static const char *TAG = "crt_rm";
@@ -240,12 +240,12 @@ void crt_rm_stop(void)
     fail_init();
 }
 
-void crt_rm_present(void)
+void crt_rm_present(const uint16_t *front)
 {
     if (!s_inited) crt_rm_init();
     if (!s_inited) return;
 
-    const uint16_t *fb = framebuffer_front;
+    const uint16_t *fb = front;
     int back = s_shown ^ 1;
     uint8_t *dst = s_mono[back];
     const int row_bytes = (240 + 7) / 8;

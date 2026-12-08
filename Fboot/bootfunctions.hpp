@@ -17,8 +17,12 @@
 #include "freertos/task.h"
 #include "esp_vfs_fat.h"
 #include "sdmmc_cmd.h"
-#include "hardware/drivers/lcd/st7789v2/lcDriver.h"
+#include "hardware/drivers/lcd/fb/fb_draw.h"
 
+// C linkage: dplbs.c and other C files call these.
+#ifdef __cplusplus
+extern "C" {
+#endif
 
 extern sdmmc_card_t *card;
 // ────────────────────────────────────────────────
@@ -37,5 +41,9 @@ esp_err_t sd_unmount(void);
 esp_err_t sd_remount(void);
 esp_err_t lcd_deinit(void);
 esp_err_t lcd_reinit(void);
+
+#ifdef __cplusplus
+}
+#endif
 
 #endif // BOOTFUNCTIONS_H_

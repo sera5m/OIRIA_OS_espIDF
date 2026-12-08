@@ -16,15 +16,11 @@
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 
-// Forward decls you already have
-extern void lcd_init_simple();
-extern void refreshScreen();
-extern void fb_clear(uint16_t);
-extern void fb_draw_text(...);  // match your signature
+// Screen: al_scr.h (screen_set_driver / screen_init / refreshScreen) and
+// fb_draw.h (fb_clear / fb_draw_text) come in through MWenv.hpp.
 extern void launchTHESTUPIDMOTHERFUCKINGPEICEOFSHITDISPLAYPUSHTASKFUCKYOU();
 extern void core1_createData(void*);
 extern TaskHandle_t core1TaskHandle;
-extern SemaphoreHandle_t g_display_mutex;
 
 extern void register_watch();
 extern void register_menu();
@@ -60,7 +56,7 @@ static void bootloader_final_app() {
         screen_set_driver(&onboard_screen_driver);
         vTaskDelay(pdMS_TO_TICKS(50));
         ESP_LOGI(TAG, "LCD init");
-        lcd_init_simple();
+        screen_init();
         vTaskDelay(pdMS_TO_TICKS(100));
         fb_clear(0x0000);
         fb_draw_text(4, 20, 80, "booting", 0xFFFF, 2,
@@ -74,7 +70,6 @@ static void bootloader_final_app() {
         (void)wm;
         ESP_LOGI(TAG, "WindowManager ready");
 
-        g_display_mutex = xSemaphoreCreateMutex();
         launchTHESTUPIDMOTHERFUCKINGPEICEOFSHITDISPLAYPUSHTASKFUCKYOU();
     } else {
         ESP_LOGI(TAG, "headless: skip LCD / WindowManager display path");

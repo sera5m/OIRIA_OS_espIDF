@@ -1,6 +1,6 @@
 #include "wenv_bg_presets.hpp"
 
-#include "hardware/drivers/lcd/st7789v2/lcDriver.h"   // SCREEN_W, SCREEN_H
+#include "hardware/drivers/lcd/fb/fb_draw.h"   // SCREEN_W, SCREEN_H
 
 /* Screen mapping for the overlay parabola: the field uses x = 3u with
    u = -1..1 across 240 px, so one field unit is 240 / 2 / 3 = 40 px, and

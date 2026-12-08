@@ -11,7 +11,7 @@
 #include "os_code/core/window_env/MWenv.hpp"
 #include "os_code/core/window_env/Canvas.hpp"
 #include "hardware/drivers/heartMonitor/hr_live.h"
-#include "hardware/drivers/lcd/st7789v2/t_shapes.h"
+#include "hardware/drivers/lcd/fb/t_shapes.h"
 
 enum class HealthMode : uint8_t {
     Overview = 0,

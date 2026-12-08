@@ -1,11 +1,16 @@
 #include "screenshot.h"
-#include "hardware/drivers/lcd/st7789v2/lcDriver.h"
+#include "hardware/drivers/lcd/fb/fb_draw.h"
 #include <stdio.h>
 #include <string.h>
 #include <sys/stat.h>
 #include <dirent.h>
+#include <stdlib.h>
+#include "esp_heap_caps.h"
 
 static char path[64];
+
+/* How long to wait for an in-flight push (~27 ms for a full frame). */
+#define SCREENSHOT_FRONT_WAIT_MS 200
 
 static void rgb565_to_bgr(uint16_t c, uint8_t* o)
 {
@@ -19,7 +24,7 @@ static void rgb565_to_bgr(uint16_t c, uint8_t* o)
 
 const char* screenshot_save(void)
 {
-    if (!framebuffer_front) return nullptr;
+    if (!fb_ready()) return nullptr;
 
     mkdir("/sdcard/shots", 0775);
 
@@ -58,12 +63,25 @@ const char* screenshot_save(void)
     if (!line) { fclose(f); return nullptr; }
     memset(line, 0, row);
 
+    /* framebuffer_front is what the panel shows. Copy it under the push
+       token (so it does not change mid-read), then write the file without
+       holding up presents. It holds framebuffer order: lcd_color() turns it
+       back into host order (the swap is its own inverse). */
+    const size_t fb_bytes = (size_t)w * h * sizeof(uint16_t);
+    uint16_t* snap = (uint16_t*)heap_caps_malloc(fb_bytes, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+    if (!snap || fb_front_acquire(SCREENSHOT_FRONT_WAIT_MS) != ESP_OK) {
+        heap_caps_free(snap); free(line); fclose(f); return nullptr;
+    }
+    memcpy(snap, framebuffer_front, fb_bytes);
+    fb_front_release();
+
     /* BMP is bottom-up. */
     for (int y = h - 1; y >= 0; --y) {
-        const uint16_t* src = framebuffer_front + y * w;
-        for (int x = 0; x < w; ++x) rgb565_to_bgr(src[x], line + x * 3);
+        const uint16_t* src = snap + y * w;
+        for (int x = 0; x < w; ++x) rgb565_to_bgr(lcd_color(src[x]), line + x * 3);
         fwrite(line, 1, row, f);
     }
+    heap_caps_free(snap);
     free(line);
     fclose(f);
     return path;

@@ -1,7 +1,8 @@
 #include "boot_mode_select.h"
 #include "hw_config.h"
 #include "hardware/wiring/wiring.h"
-#include "hardware/drivers/lcd/st7789v2/lcDriver.h"
+#include "hardware/drivers/lcd/fb/fb_draw.h"
+#include "hardware/drivers/abstraction_layers/al_scr.h"
 #include "hardware/drivers/lcd/fonts/font_avr_classics.h"
 #include "hardware/drivers/encoders/ky040_driver.hpp"
 #include "esp_log.h"
@@ -371,12 +372,12 @@ static void draw_mode_screen(int sel, int seconds_left)
     fb_clear(0x0000);
 
     fb_draw_text(0, 4, 2, "MODE SELECT", 0xFFFF, 2,
-                 0, true, 0x0000, 240, font_avr_classics);
+                 0, true, 0x0000, 240, ft_AVR_classic_6x8);
 
     char buf[64];
     snprintf(buf, sizeof(buf), "%d s  |  /bootseq on serial", seconds_left);
     fb_draw_text(0, 4, 22, buf, 0x001F, 1,
-                 0, true, 0x0000, 240, font_avr_classics);
+                 0, true, 0x0000, 240, ft_AVR_classic_6x8);
 
     int y = 48;
     for (int i = 0; i < MODE_COUNT; i++) {
@@ -384,18 +385,18 @@ static void draw_mode_screen(int sel, int seconds_left)
         char line[40];
         snprintf(line, sizeof(line), "%s %s", (i == sel) ? "[]" : "  ", modes[i].title);
         fb_draw_text(0, 4, y, line, col, 2,
-                     0, true, 0x0000, 240, font_avr_classics);
+                     0, true, 0x0000, 240, ft_AVR_classic_6x8);
         y += 24;
     }
 
     // Bottom half: description of selected only.
     fb_draw_text(0, 4, 180, modes[sel].expl, 0x001F, 1,
-                 0, true, 0x0000, 230, font_avr_classics);
+                 0, true, 0x0000, 230, ft_AVR_classic_6x8);
 
     fb_draw_text(0, 4, 260, "scroll | click   or /bootseq", 0x7BEF, 1,
-                 0, true, 0x0000, 240, font_avr_classics);
+                 0, true, 0x0000, 240, ft_AVR_classic_6x8);
 
-    lcd_fb_display_framebuffer(false, false);
+    refreshScreen();
 }
 
 // ---------------------------------------------------------------------------
@@ -434,9 +435,13 @@ boot_role_t boot_mode_select_if_held(void)
 
     ESP_LOGI(TAG, "entering mode select");
 
-    extern void lcd_init_simple(void);
-    lcd_init_simple();
-    framebuffer_alloc();
+    /* Runs before dplbs, so nothing is up yet: allocate the framebuffer and
+       bring the panel up here (st7789v2_init also brings up its SPI bus).
+       The old code called lcd_init_simple() before the SPI device existed. */
+    esp_err_t serr = framebuffer_alloc();
+    if (serr == ESP_OK) serr = screen_set_driver(&onboard_screen_driver);
+    if (serr == ESP_OK) serr = screen_init();
+    if (serr != ESP_OK) ESP_LOGE(TAG, "mode select screen: %s", esp_err_to_name(serr));
 
     ky040_config_t cfg = {
         .clk_pin = ENCODER0_CLK_PIN,
@@ -496,8 +501,8 @@ boot_role_t boot_mode_select_if_held(void)
         case MODE_SHUTDOWN:
             fb_clear(0x0000);
             fb_draw_text(0, 20, 120, "shutting down", 0xFFFF, 2,
-                         0, true, 0x0000, 200, font_avr_classics);
-            lcd_fb_display_framebuffer(false, false);
+                         0, true, 0x0000, 200, ft_AVR_classic_6x8);
+            refreshScreen();
             serial_write("shutting down\r\n");
             vTaskDelay(pdMS_TO_TICKS(800));
             esp_deep_sleep_start();
@@ -505,10 +510,10 @@ boot_role_t boot_mode_select_if_held(void)
         case MODE_FLASH:
             fb_clear(0x0000);
             fb_draw_text(0, 4, 100, "firmware flash", 0xFFFF, 2,
-                         0, true, 0x0000, 230, font_avr_classics);
+                         0, true, 0x0000, 230, ft_AVR_classic_6x8);
             fb_draw_text(0, 4, 130, "connect USB or another unit", 0x001F, 1,
-                         0, true, 0x0000, 230, font_avr_classics);
-            lcd_fb_display_framebuffer(false, false);
+                         0, true, 0x0000, 230, ft_AVR_classic_6x8);
+            refreshScreen();
             serial_write("firmware flash: connect USB or another unit\r\n");
             commit_role_nvs(BOOT_ROLE_SOLO);
             return BOOT_ROLE_SOLO;

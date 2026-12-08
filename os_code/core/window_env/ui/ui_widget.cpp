@@ -1,6 +1,6 @@
 #include "ui_widget.h"
 #include "ui_widgets.h"
-#include "hardware/drivers/lcd/st7789v2/lcDriver.h"
+#include "hardware/drivers/lcd/fb/fb_draw.h"
 #include <stdlib.h>
 #include <string.h>
 
@@ -123,15 +123,11 @@ void ui_w_layout_v(ui_widget_t* box)
     }
 }
 
-// Filled circle via horizontal spans. fb_circle is still a stub.
+// Filled circle. (Was horizontal spans with an inner search loop, O(r^2),
+// while fb_circle was a stub; fb_circle is a midpoint fill now.)
 static void fill_circle(int cx, int cy, int r, uint16_t color)
 {
-    for (int dy = -r; dy <= r; dy++) {
-        int dx = 0;
-        while ((dx + 1) * (dx + 1) + dy * dy <= r * r) dx++;
-        if (dx > 0)
-            fb_line(cx - dx, cy + dy, cx + dx, cy + dy, color);
-    }
+    fb_circle(cx, cy, r, plain, color, color);
 }
 
 // Rounded rect. Uses style.radius. Hard rect if radius is 0.

@@ -1,5 +1,5 @@
-#ifndef MAIN_HARDWARE_DRIVERS_LCD_ST7789V2_T_SHAPES_H_
-#define MAIN_HARDWARE_DRIVERS_LCD_ST7789V2_T_SHAPES_H_
+#ifndef MAIN_HARDWARE_DRIVERS_LCD_FB_T_SHAPES_H_
+#define MAIN_HARDWARE_DRIVERS_LCD_FB_T_SHAPES_H_
 
 #include <stdint.h>
 #include <stdbool.h>
@@ -12,7 +12,7 @@ extern "C" {
 #endif
 
 //====================
-// Shape Types---from basial driver type lcdriver, representigng what we need. you will have to add more given changes
+// Shape Types---from basial driver type (the fb_draw primitives), representigng what we need. you will have to add more given changes
 //====================
 typedef enum {
     SHAPE_NONE = 0,
@@ -65,6 +65,7 @@ typedef struct __attribute__((packed)) {
 typedef struct {
     fb_shape_t* shapes;                 // PSRAM array
     uint16_t    count;
+    uint16_t    capacity;               // shapes allocated by fb_shapes_init
 
     // Layer indexing (fast grouping without multiple arrays)
     uint16_t    layer_offsets[FB_MAX_LAYERS];
@@ -81,6 +82,8 @@ static inline bool fb_shapes_init(fb_shape_buffer_t* fb, uint16_t max_shapes)
     if (!fb) return false;
 
     fb->count = 0;
+    fb->capacity = 0;
+    if (max_shapes > FB_MAX_SHAPES) max_shapes = FB_MAX_SHAPES;
 
     for (int i = 0; i < FB_MAX_LAYERS; i++) {
         fb->layer_offsets[i] = 0;
@@ -94,6 +97,7 @@ static inline bool fb_shapes_init(fb_shape_buffer_t* fb, uint16_t max_shapes)
 
     if (!fb->shapes) return false;
 
+    fb->capacity = max_shapes;
     return true;
 }
 
@@ -107,6 +111,7 @@ static inline void fb_shapes_free(fb_shape_buffer_t* fb)
     }
 
     fb->count = 0;
+    fb->capacity = 0;
 }
 
 //====================
@@ -120,7 +125,7 @@ static inline fb_shape_t* fb_shape_add(
     uint8_t layer
 ){
     if (!fb || !fb->shapes) return NULL;
-    if (fb->count >= FB_MAX_SHAPES) return NULL;
+    if (fb->count >= fb->capacity) return NULL;   // was FB_MAX_SHAPES: overran a smaller allocation
     if (layer >= FB_MAX_LAYERS) return NULL;
 
     fb_shape_t* s = &fb->shapes[fb->count];
@@ -142,70 +147,52 @@ static inline fb_shape_t* fb_shape_add(
 // Optional: sort by layer (call before render).
 // Higher layer draws later and sits on top. Same rule as Window::Layer.
 //====================
+static inline void fb_shapes_Fsort_by_layer(fb_shape_buffer_t* fb);
+
 static inline void fb_shapes_sort_by_layer(fb_shape_buffer_t* fb)
 {
-    if (!fb || fb->count == 0) return;
-
     // simple insertion sort (small N, low overhead, PSRAM-friendly)
     //no,drunk me, this is on^2. this is in no fucking way low overhead,small, orpsram freindly. what the fuck
-    for (uint16_t i = 1; i < fb->count; i++) {
-        fb_shape_t key = fb->shapes[i];
-        int j = i - 1;
-
-        while (j >= 0 && fb->shapes[j].layer > key.layer) {
-            fb->shapes[j + 1] = fb->shapes[j];
-            j--;
-        }
-        fb->shapes[j + 1] = key;
-    }
+    // (now a counting sort, O(n + FB_MAX_LAYERS); see fb_shapes_Fsort_by_layer)
+    fb_shapes_Fsort_by_layer(fb);
 }
 //if this breaks, blame deepseek code
+// Counting sort by layer: stable, O(n + FB_MAX_LAYERS), no struct copies
+// beyond one swap per misplaced shape. The old version here was a
+// selection sort (O(n^2)) with a FB_MAX_SHAPES-struct temp on the stack.
 static inline void fb_shapes_Fsort_by_layer(fb_shape_buffer_t* fb)
 {
-    if (!fb || fb->count <= 1) return;
-    
-    // For N ≤ 16, insertion sort is actually fine BUT the key copying is the problem
-    // Fixed: use indices instead of copying the whole struct
-    
-    uint16_t indices[FB_MAX_SHAPES];
-    for (uint16_t i = 0; i < fb->count; i++) indices[i] = i;
-    
-    // Sort indices by layer (simple selection sort, no struct copies)
-    for (uint16_t i = 0; i < fb->count - 1; i++) {
-        uint16_t min_idx = i;
-        for (uint16_t j = i + 1; j < fb->count; j++) {
-            if (fb->shapes[indices[j]].layer < fb->shapes[indices[min_idx]].layer) {
-                min_idx = j;
-            }
-        }
-        if (min_idx != i) {
-            uint16_t temp = indices[i];
-            indices[i] = indices[min_idx];
-            indices[min_idx] = temp;
-        }
-    }
-    
-    // Reorder shapes array once
-    fb_shape_t temp[FB_MAX_SHAPES];
+    if (!fb || !fb->shapes || fb->count <= 1) return;
+
+    for (int i = 0; i < FB_MAX_LAYERS; i++) fb->layer_counts[i] = 0;
     for (uint16_t i = 0; i < fb->count; i++) {
-        temp[i] = fb->shapes[indices[i]];
+        uint8_t l = fb->shapes[i].layer;
+        if (l >= FB_MAX_LAYERS) l = FB_MAX_LAYERS - 1;   // fb_shape_add rejects these; clamp anyway
+        fb->shapes[i].layer = l;
+        fb->layer_counts[l]++;
     }
-    for (uint16_t i = 0; i < fb->count; i++) {
-        fb->shapes[i] = temp[i];
-    }
-    
-    // Rebuild layer offsets
+    uint16_t next[FB_MAX_LAYERS];
+    uint16_t acc = 0;
     for (int i = 0; i < FB_MAX_LAYERS; i++) {
-        fb->layer_offsets[i] = 0;
-        fb->layer_counts[i] = 0;
+        fb->layer_offsets[i] = acc;
+        next[i] = acc;
+        acc += fb->layer_counts[i];
     }
-    
-    uint8_t current_layer = 255;
+
+    // dest[i] = final slot of the shape now at i (stable).
+    uint16_t dest[FB_MAX_SHAPES];
+    for (uint16_t i = 0; i < fb->count; i++) dest[i] = next[fb->shapes[i].layer]++;
+
+    // Apply the permutation in place by following cycles.
     for (uint16_t i = 0; i < fb->count; i++) {
-        fb->layer_counts[fb->shapes[i].layer]++;
-        if (fb->shapes[i].layer != current_layer) {
-            current_layer = fb->shapes[i].layer;
-            fb->layer_offsets[current_layer] = i;
+        while (dest[i] != i) {
+            uint16_t d = dest[i];
+            fb_shape_t t = fb->shapes[d];
+            fb->shapes[d] = fb->shapes[i];
+            fb->shapes[i] = t;
+            uint16_t td = dest[d];
+            dest[d] = d;
+            dest[i] = td;
         }
     }
 }
@@ -215,4 +202,4 @@ static inline void fb_shapes_Fsort_by_layer(fb_shape_buffer_t* fb)
 }
 #endif
 
-#endif /* MAIN_HARDWARE_DRIVERS_LCD_ST7789V2_T_SHAPES_H_ */
+#endif /* MAIN_HARDWARE_DRIVERS_LCD_FB_T_SHAPES_H_ */

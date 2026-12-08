@@ -21,6 +21,7 @@
 #define MAIN_HARDWARE_DRIVERS_LCD_CRT_RCA_MONO_CRT_RM_H_
 
 #include <stdbool.h>
+#include <stdint.h>
 #include "driver/gpio.h"
 
 #ifdef __cplusplus
@@ -52,8 +53,9 @@ extern "C" {
 
 void crt_rm_init(void);
 void crt_rm_stop(void);
-/* RGB565 front buffer -> 1bpp, picked up on the next field. */
-void crt_rm_present(void);
+/* RGB565 front buffer (host order, SCREEN_W x SCREEN_H) -> 1bpp, picked
+   up on the next field. Called as the fb sink through al_scr. */
+void crt_rm_present(const uint16_t *front);
 bool crt_rm_running(void);
 
 #ifdef __cplusplus

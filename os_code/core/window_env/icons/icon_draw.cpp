@@ -1,9 +1,10 @@
 #include "icon_draw.h"
-#include "hardware/drivers/lcd/st7789v2/lcDriver.h"
+#include "hardware/drivers/lcd/fb/fb_draw.h"
 
 void icon_draw_1bit(int x, int y, int w, int h, const uint8_t* bits, uint16_t color)
 {
-    if (!bits || !framebuffer) return;
+    if (!bits || !framebuffer || w <= 0 || h <= 0) return;
+    color = lcd_color(color);   // host order in, like every fb_* call
     int i = 0;
     for (int row = 0; row < h; ++row) {
         int py = y + row;
@@ -17,4 +18,5 @@ void icon_draw_1bit(int x, int y, int w, int h, const uint8_t* bits, uint16_t co
                 framebuffer[py * SCREEN_W + px] = color;
         }
     }
+    fb_mark_rect_dirty(x, y, x + w - 1, y + h - 1);
 }

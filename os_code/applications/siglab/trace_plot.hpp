@@ -1,7 +1,7 @@
 #pragma once
 // 2×2 RECT sparkline on a Canvas (SHAPE_LINE can't go up-left: w/h are unsigned).
 #include "os_code/core/window_env/Canvas.hpp"
-#include "hardware/drivers/lcd/st7789v2/t_shapes.h"
+#include "hardware/drivers/lcd/fb/t_shapes.h"
 
 struct TracePlot {
     static constexpr int MAX = 64;

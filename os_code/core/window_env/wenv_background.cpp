@@ -8,7 +8,7 @@
 
 #include "esp_log.h"
 #include "freertos/task.h"
-#include "hardware/drivers/lcd/st7789v2/lcd_color.h"
+#include "hardware/drivers/lcd/fb/lcd_color.h"
 #include "code_stuff/precomputed_math/gfx_raster_i16.h"
 
 static const char* TAG = "WenvBg";
@@ -121,30 +121,17 @@ void WenvBgDamage::begin_frame()
     pending_full_ = false;
     taskEXIT_CRITICAL(&mux_);
 
-    if (f) full_age_ = WENV_FB_BUFFER_AGE;
+    if (f) full_ = true;
     for (uint8_t i = 0; i < n; ++i) {
-        if (active_n_ >= ACTIVE_MAX) { full_age_ = WENV_FB_BUFFER_AGE; break; }
-        active_[active_n_] = local[i];
-        active_age_[active_n_] = WENV_FB_BUFFER_AGE;
-        active_n_++;
+        if (active_n_ >= WENV_BG_DAMAGE_MAX) { full_ = true; break; }
+        active_[active_n_++] = local[i];
     }
 }
 
 void WenvBgDamage::end_frame(bool painted)
 {
-    if (!painted) {
-        active_n_ = 0;   // covered by an opaque fullscreen window; full_age_ is kept
-        return;
-    }
-    if (full_age_ > 0) full_age_--;
-    uint8_t w = 0;
-    for (uint8_t i = 0; i < active_n_; ++i) {
-        if (--active_age_[i] == 0) continue;
-        active_[w] = active_[i];
-        active_age_[w] = active_age_[i];
-        w++;
-    }
-    active_n_ = w;
+    active_n_ = 0;
+    if (painted) full_ = false;   // covered: full damage is kept for later
 }
 
 bool WenvBgDamage::touches(const WenvRect& r) const
@@ -446,7 +433,7 @@ esp_err_t WenvBackground::draw_rect(const WenvRect& req, const BgPalette* palett
             return ESP_ERR_INVALID_STATE;
     }
     draw_curves(r, pal);
-    fb_mark_rows_dirty(r.y, r.y + r.h - 1);
+    fb_mark_rect_dirty(r.x, r.y, r.x + r.w - 1, r.y + r.h - 1);
     return ESP_OK;
 }
 

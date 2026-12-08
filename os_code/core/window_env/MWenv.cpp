@@ -17,7 +17,6 @@ TaskHandle_t core2TaskHandle = NULL;
 
  volatile bool g_display_dirty=0;           // set by WindowManager
  volatile uint32_t g_last_display_time=0;
- SemaphoreHandle_t g_display_mutex=NULL;  
 
 toolbarconfig g_defaultToolbarConfig = {
     .tb_overlay = false,
@@ -102,6 +101,10 @@ void Window::setupBackgroundTile() {
 
         bgTile->pbt_cfg.fill_type = win_backgroundpattern;
         bgTile->generate_pattern(win_backgroundpattern, bgPrimaryColor, bgSecondaryColor);
+        // generate_pattern works in host order; blit_tile_clipped() copies raw
+        // words into the framebuffer, so convert once here (fb_draw.h contract).
+        lcd_swap_buffer(bgTile->pseudoframebuffer,
+                        (size_t)bgTile->pbt_cfg.tileSize_x * bgTile->pbt_cfg.tileSize_y);
 
         // Update last-known values
         lastBackgroundPattern = win_backgroundpattern;
@@ -725,6 +728,11 @@ if (last_x != wi_sizing.Xpos || last_y != wi_sizing.Ypos) {
                                       TW, TH);
                 }
             }
+            // blit_tile_clipped() writes the framebuffer directly: mark what it
+            // could have touched (window rect inside the clip).
+            fb_mark_rect_dirty(std::max<int>(physX, clipX), std::max<int>(physY, clipY),
+                               std::min<int>(physX + physW, clipX + clipW) - 1,
+                               std::min<int>(physY + physH, clipY + clipH) - 1);
         } else {
             // Fallback to solid colour if tile failed
             fb_rect(true, 1, physX, physY, physW, physH,
@@ -738,9 +746,10 @@ if (last_x != wi_sizing.Xpos || last_y != wi_sizing.Ypos) {
         const int bar_height = 24;
         fb_rect(true, 1, physX, physY, physW, bar_height,
                 win_internal_color_border, win_internal_color_border);
-        fb_draw_text(physX + 6, physY + 4, physW - 40,
+        // (args were shifted: x went into `angle`, y into x, width into y)
+        fb_draw_text(0, physX + 6, physY + 4,
                      Currentcfg.name,
-                     0xFFFF, 1, 0, true, 0x0000, 40,
+                     0xFFFF, 1, 0, true, 0x0000, physW - 40,
                      w_font_info);
     }
 
@@ -1243,7 +1252,7 @@ static void draw_toolbar_background(int x, int y, int width, int height, uint16_
 
 static void draw_toolbar_text(int x, int y, const char* text, uint16_t text_color) {
     if (!text || !text[0]) return;
-    fb_draw_text(x, y, 200, text, text_color, 1, 0, true, 0x0000, 40, ui_font(UI_FONT_8));
+    fb_draw_text(0, x, y, text, text_color, 1, 0, true, 0x0000, 200, ui_font(UI_FONT_8));
 }
 
 // NEW: Implementation in WindowManager class
@@ -1418,9 +1427,9 @@ void WindowManager::DrawToolBar() {
             static char truncated[32];
             strncpy(truncated, toolbar_text.c_str(), sizeof(truncated) - 4);
             strcat(truncated, "...");
-            fb_draw_text(text_x, text_y, bar_width - 4, truncated, 0xFFFF, 1, 0, true, 0x0000, 40, ui_font(UI_FONT_8));
+            fb_draw_text(0, text_x, text_y, truncated, 0xFFFF, 1, 0, true, 0x0000, bar_width - 4, ui_font(UI_FONT_8));
         } else {
-            fb_draw_text(text_x, text_y, bar_width - 4, toolbar_text.c_str(), 0xFFFF, 1, 0, true, 0x0000, 40, ui_font(UI_FONT_8));
+            fb_draw_text(0, text_x, text_y, toolbar_text.c_str(), 0xFFFF, 1, 0, true, 0x0000, bar_width - 4, ui_font(UI_FONT_8));
         }
     }
     
@@ -1852,12 +1861,12 @@ bool WindowManager::paint_background_damage(bool covered) {
     if (bg_damage_.full()) {
         bg_.draw_rect(wenv_rect_screen());
     } else {
-        // At most WENV_BG_DAMAGE_MAX * WENV_FB_BUFFER_AGE rects.
+        // At most WENV_BG_DAMAGE_MAX rects.
         for (uint8_t i = 0; i < bg_damage_.count(); ++i) {
             bg_.draw_rect(bg_damage_.rect(i));
         }
     }
-    // Aging happens after the window loop reads touches(); see UpdateAll().
+    // end_frame() runs after the window loop reads touches(); see UpdateAll().
     return true;
 }
 
@@ -2045,16 +2054,15 @@ void WindowManager::UpdateAll(bool force, bool ToolbarUpdate, bool repositionWin
     }
 
     // === Notify display task only when needed ===
+    // (core1_createData presents after UpdateAll returns; the push task waits
+    //  on that, not on a task notification.)
     if (did_any_drawing || force || tb_dirty) {
         g_display_dirty = true;
-        if (core2TaskHandle) {
-            xTaskNotifyGive(core2TaskHandle);
-        }
     }
 
     tb_dirty = false;   // reset toolbar dirty flag
-    // Age the damage after the window loop has read it. Rects drawn this
-    // frame are painted again next frame, into the other framebuffer.
+    // Drop the damage after the window loop has read it (touches()). Each
+    // rect is painted once; see WenvBgDamage.
     bg_damage_.end_frame(!bg_covered);
     appManager::instance().end_focus_frame(focus_epoch);
 }
@@ -2088,17 +2096,14 @@ void core2_push(void* pv)
     while (!(v_env.headless)){
         //while 1 loop, but only if it has "head" display attatched. no sense if not, really
     //this method waits for the core 1 task to say push instead of automatically doing so continuously
-    ulTaskNotifyTake(pdTRUE, portMAX_DELAY);
-
-    if (xSemaphoreTake(g_display_mutex, pdMS_TO_TICKS(50)) == pdTRUE)
-    {
-        esp_task_wdt_reset();
-
-        display_framebuffer(true, false);
-
+    // (the "say push" is screen_present() in core1_createData: it copies the
+    //  dirty rects into the front buffer and hands them here. The wait has a
+    //  timeout so the watchdog is fed while nothing is drawn.)
+    esp_err_t err = screen_push_service(fb_cfg_default.present_wait_ms);
+    if (err == ESP_OK) {
         g_display_dirty = false;
-
-        xSemaphoreGive(g_display_mutex);
+    } else if (err != ESP_ERR_TIMEOUT) {
+        ESP_LOGW(TAG, "push: %s", esp_err_to_name(err));
     }
 
     esp_task_wdt_reset();

@@ -5,8 +5,8 @@
 #include "esp_log.h"
 #include "esp_heap_caps.h"
 #include "hardware/drivers/lcd/fonts/font_avr_classics.h"
-#include "hardware/drivers/lcd/st7789v2/lcDriver.h"
-#include "hardware/drivers/lcd/st7789v2/lcdriverAddon.hpp"
+#include "hardware/drivers/lcd/fb/fb_draw.h"
+#include "hardware/drivers/lcd/fb/fb_draw_ptext.hpp"
 
 static const char* TAG = "Canvas";
 

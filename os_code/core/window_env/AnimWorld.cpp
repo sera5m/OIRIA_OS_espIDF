@@ -4,8 +4,8 @@
 #include <stdio.h>
 #include <algorithm>
 
-#include "hardware/drivers/lcd/st7789v2/lcDriver.h"
-#include "hardware/drivers/lcd/st7789v2/lcdriverAddon.hpp"
+#include "hardware/drivers/lcd/fb/fb_draw.h"
+#include "hardware/drivers/lcd/fb/fb_draw_ptext.hpp"
 #include "hardware/drivers/lcd/fonts/font_avr_classics.h"
 
 // Unique name – never "TAG" (avoids collisions if a unity build or mistaken

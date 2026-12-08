@@ -69,7 +69,8 @@
 //uhhhhhhhhhhh
 #define SD_SCK GPIO_NUM_17
 
-// LCD still on SPI2_HOST (default pins 11/12/13)
+// LCD is on SPI3_HOST (MOSI 11, CLK 12, CS 10), its own bus; the SD card is on SPI2_HOST.
+// Pins and clock live in st7789v2_cfg_default (hardware/drivers/lcd/st7789v2/st7789v2.c).
 
 // Separate bus for SD:
 
@@ -102,7 +103,7 @@ void StartSPI() {
 
 
 #define SPI_FREQUENCY 40*million 
-#define SPI_FREQUENCY_LCD 80*million
+#define SPI_FREQUENCY_LCD 80*million //unused. the LCD clock is st7789v2_cfg_default.spi_clock_hz (40 MHz; 80 MHz is over the ST7789V2's 62.5 MHz limit)
  //used for spi burst mode things 
 
 //custom hal. bloat is BAD (shocker) but this is arduino ide so we have to take off the baby shoes because pio is evil makefile hell

@@ -1,16 +1,21 @@
 /* ssd1351Driver.h
- * SSD1351 128x128 RGB565 SPI driver
- * Mirrors the ST7789v2 lcDriver style: double-buffered PSRAM framebuffer,
- * dirty-row tracking, chunked SPI push. Accounts for SSD1351 GDDRAM
- * differences (must re-set window on every transfer, 8-bit coords,
- * lower safe SPI speed).
+ * SSD1351 128x128 RGB565 SPI panel driver. Panel only, same structure as
+ * st7789v2: the framebuffer, dirty tracking and drawing come from
+ * hardware/drivers/lcd/fb, and al_scr plugs ssd1351_send_runs in as the fb
+ * sink. The framebuffer stays SCREEN_W x SCREEN_H; this panel shows the
+ * top-left 128x128 (runs are cropped).
+ * Not in the build (see main/CMakeLists.txt). README.md lists the panel
+ * differences.
  */
 #pragma once
 
 #include <stdint.h>
 #include <stdbool.h>
-#include "driver/spi_master.h"
-#include "hardware/wiring/wiring.h"
+#include "esp_err.h"
+#include "hardware/drivers/generic/dev_sm.h"
+#include "hardware/drivers/lcd/fb/structs_fb.h"
+#include "structs_ssd1351.h"
+#include "ssd1351_cmds.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -23,58 +28,12 @@ extern "C" {
 #define SSD1351_H 128
 #endif
 
-#ifndef SSD1351_SPI_HZ
-#define SSD1351_SPI_HZ (15 * 1000000)
-#endif
-
-#ifndef SSD1351_SAFE_ROWS_PER_CHUNK
-#define SSD1351_SAFE_ROWS_PER_CHUNK 4
-#endif
-
-#define SSD1351_CMD_SETCOLUMN   0x15
-#define SSD1351_CMD_SETROW      0x75
-#define SSD1351_CMD_WRITERAM    0x5C
-#define SSD1351_CMD_SETREMAP    0xA0
-#define SSD1351_CMD_STARTLINE   0xA1
-#define SSD1351_CMD_DISPLAYOFFSET 0xA2
-#define SSD1351_CMD_NORMALDISPLAY 0xA6
-#define SSD1351_CMD_DISPLAYOFF  0xAE
-#define SSD1351_CMD_DISPLAYON   0xAF
-#define SSD1351_CMD_COMMANDLOCK 0xFD
-#define SSD1351_CMD_CLOCKDIV    0xB3
-#define SSD1351_CMD_MUXRATIO    0xCA
-#define SSD1351_CMD_CONTRASTABC 0xC1
-#define SSD1351_CMD_CONTRASTMASTER 0xC7
-#define SSD1351_CMD_PRECHARGE   0xB1
-#define SSD1351_CMD_PRECHARGELEVEL 0xBB
-#define SSD1351_CMD_VCOMH       0xBE
-#define SSD1351_CMD_FUNCTIONSEL 0xAB
-#define SSD1351_CMD_SETGPIO     0xB5
-#define SSD1351_CMD_DISPLAYENHANCE 0xB2
-#define SSD1351_CMD_SETVSL      0xB4
-#define SSD1351_CMD_PRECHARGE2  0xB6
-
-extern spi_device_handle_t spi_lcd;
-
-extern uint16_t *framebuffer;
-extern uint16_t *framebuffer_front;
-extern uint16_t *framebuffer_back;
-extern bool framebuffer_allocd;
-
-void framebuffer_alloc(void);
-void framebuffer_swap(void);
-bool framebuffer_delete(void);
-void fb_clear(uint16_t color);
-
-void lcd_init_simple(void);
-void lcd_refresh_screen(void);
-void lcd_fb_display_framebuffer(bool only_delta, bool cope_mode);
-
-void fb_rect(bool isfilled, uint16_t borderThickness,
-             int x, int y, int w, int h,
-             uint16_t color, uint16_t secondarycolor);
-void fb_line(int x0, int y0, int x1, int y1, uint16_t color);
-void fb_draw_bitmap(int dst_x, int dst_y, int w, int h, const uint16_t* bitmap);
+esp_err_t ssd1351_attach(void);
+esp_err_t ssd1351_detach(void);
+esp_err_t ssd1351_select(void);
+esp_err_t ssd1351_init(void);
+esp_err_t ssd1351_send_runs(const uint16_t* front, const fb_run_t* runs, uint16_t n_runs);
+dev_sm_t  ssd1351_state(void);
 
 #ifdef __cplusplus
 }

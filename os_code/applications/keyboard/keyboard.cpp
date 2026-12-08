@@ -1,7 +1,7 @@
 #include "keyboard.hpp"
 #include "os_code/core/rShell/rshell_appmanager.hpp"
 #include "os_code/middle_layer/input/hid_t.h"
-#include "hardware/drivers/lcd/st7789v2/lcDriver.h"
+#include "hardware/drivers/lcd/fb/fb_draw.h"
 #include "esp_log.h"
 
 static const char* TAG = "keyboard";

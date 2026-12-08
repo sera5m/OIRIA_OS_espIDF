@@ -11,7 +11,7 @@
 #include <algorithm>
 #include "os_code/middle_layer/input/input_handler.hpp"
 #include "os_code/middle_layer/input/inputProscessorTask/ipt_x.hpp"
-#include "hardware/drivers/lcd/st7789v2/lcDriver.h"
+#include "hardware/drivers/lcd/fb/fb_draw.h"
 
 // Optional SD driver hooks. Weak stubs if d_sdc is not linked.
 extern "C" esp_err_t __attribute__((weak)) sd_unmount(void) {
@@ -432,8 +432,12 @@ bool File_Viewer_App::show_image(const std::string& path) {
         fv_app_window->dirty = true;
         return false;
     }
+    // img_load writes host-order RGB565 straight into the framebuffer:
+    // convert and mark it (fb_draw.h contract). The compositor's next
+    // present sends it; the push task no longer waits on a notification.
+    lcd_swap_buffer(framebuffer, (size_t)SCREEN_W * SCREEN_H);
+    fb_mark_all_dirty();
     g_display_dirty = true;
-    if (core2TaskHandle) xTaskNotifyGive(core2TaskHandle);
     return true;
 }
 

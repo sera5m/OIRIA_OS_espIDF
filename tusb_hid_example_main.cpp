@@ -34,8 +34,9 @@
 
 #include "hardware/wiring/wiring.h"
 #include "hardware/drivers/abstraction_layers/al_scr.h"
-#include "hardware/drivers/lcd/st7789v2/lcDriver.h"
-#include "hardware/drivers/lcd/st7789v2/lcdriverAddon.hpp"
+#include "hardware/drivers/lcd/fb/fb_draw.h"
+#include "hardware/drivers/lcd/fb/fb_draw_ptext.hpp"
+#include "hardware/drivers/lcd/st7789v2/st7789v2.h"
 #include "hardware/drivers/lcd/fonts/font_avr_classics.h"
 
 #include "hardware/drivers/psram_std/psram_std.hpp"
@@ -433,8 +434,6 @@ esp_err_t load_ulp(void) {
 
 
 
-spi_device_handle_t spi_lcd = nullptr;
-
 
 
 
@@ -566,11 +565,16 @@ WindowManager::getInstance().UpdateAll(false, true, true, true);
         esp_task_wdt_reset(); 
         // After drawing, swap so this frame becomes the FRONT buffer
     
-	framebuffer_swap();           // make what we just drew the new front buffer
+	// make what we just drew the new front buffer:
+	// Hand the frame to the push task: copies the dirty rects into the front
+	// buffer and wakes core2_push. Waits only if the previous push is still
+	// on the wire. (Replaces framebuffer_swap() + xTaskNotifyGive.)
+	{
+	    esp_err_t perr = screen_present();
+	    if (perr != ESP_OK) ESP_LOGW(TAG, "present: %s", esp_err_to_name(perr));
+	}
 	g_display_dirty = true;
 		//if (core2TaskHandle) {  		 xTaskNotifyGive(core2TaskHandle);		} //why tf this here twice?
-        esp_task_wdt_reset(); 
-        xTaskNotifyGive(core2TaskHandle);
         esp_task_wdt_reset(); 
         
         } // "so no head?"====================================
@@ -658,16 +662,21 @@ static void bootloader_final_app() {
              (unsigned)v_env.fpsTarget);
 
     if (boot_has_display(role)) {
-        screen_set_driver(&onboard_screen_driver);
-        vTaskDelay(pdMS_TO_TICKS(50));
-        ESP_LOGI(TAG, "LCD init");
-        lcd_init_simple();
-        vTaskDelay(pdMS_TO_TICKS(100));
+        if (screen_get_driver() != &onboard_screen_driver ||
+            st7789v2_state() != DEV_SM_READY) {
+            // dplbs SCREEN stage normally did this already; a second reset
+            // would blank the boot log for nothing.
+            ESP_ERROR_CHECK_WITHOUT_ABORT(screen_set_driver(&onboard_screen_driver));
+            vTaskDelay(pdMS_TO_TICKS(50));
+            ESP_LOGI(TAG, "LCD init");
+            ESP_ERROR_CHECK_WITHOUT_ABORT(screen_init());
+            vTaskDelay(pdMS_TO_TICKS(100));
+        }
         fb_clear(0x0000);
         fb_draw_text(4, 20, 80, "booting", 0xFFFF, 2,
                      0, true, 0x0000, 40, ft_AVR_classic_6x8);
         vTaskDelay(pdMS_TO_TICKS(50));
-        refreshScreen();
+        refreshScreen();   // sends in this task: the push task is not running yet
         vTaskDelay(pdMS_TO_TICKS(50));
         fb_clear(0x0000);
 
@@ -675,7 +684,6 @@ static void bootloader_final_app() {
         (void)wm;
         ESP_LOGI(TAG, "WindowManager ready");
 
-        g_display_mutex = xSemaphoreCreateMutex();
         launchTHESTUPIDMOTHERFUCKINGPEICEOFSHITDISPLAYPUSHTASKFUCKYOU();
     } else {
         ESP_LOGI(TAG, "headless: skip LCD / WindowManager display path");
