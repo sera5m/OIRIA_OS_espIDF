@@ -58,20 +58,187 @@ static inline void fill_row32(uint16_t* dst, int width, uint16_t color)
     }
 }
 
+// ===================================================================
+// CLIP REGION
+// ===================================================================
+
+/* The whole screen, no mask. Inclusive box. */
+static fb_clip_t s_clip = { 0, 0, SCREEN_W - 1, SCREEN_H - 1, NULL };
+
+esp_err_t fb_clip_set(const fb_clip_t* clip)
+{
+    if (!clip) return ESP_ERR_INVALID_ARG;
+    fb_clip_t c = *clip;
+    if (c.x0 < 0) c.x0 = 0;
+    if (c.y0 < 0) c.y0 = 0;
+    if (c.x1 > SCREEN_W - 1) c.x1 = SCREEN_W - 1;
+    if (c.y1 > SCREEN_H - 1) c.y1 = SCREEN_H - 1;
+    s_clip = c;   /* x0 > x1 or y0 > y1 is an empty clip: nothing draws */
+    return ESP_OK;
+}
+
+void fb_clip_reset(void)
+{
+    s_clip.x0 = 0;
+    s_clip.y0 = 0;
+    s_clip.x1 = SCREEN_W - 1;
+    s_clip.y1 = SCREEN_H - 1;
+    s_clip.mask = NULL;
+}
+
+fb_clip_t fb_clip_get(void)
+{
+    return s_clip;
+}
+
+static inline bool clip_test(int x, int y)
+{
+    if (x < s_clip.x0 || x > s_clip.x1 || y < s_clip.y0 || y > s_clip.y1) return false;
+    if (!s_clip.mask) return true;
+    return (s_clip.mask[(size_t)y * FB_CLIP_MASK_STRIDE + (x >> 3)] >> (x & 7)) & 1u;
+}
+
+bool fb_clip_test(int x, int y)
+{
+    return clip_test(x, y);
+}
+
+int fb_clip_next_run(int y, int x, int x1, int* run_end)
+{
+    const int none = x1 + 1;
+    if (y < s_clip.y0 || y > s_clip.y1) return none;
+    if (x < s_clip.x0) x = s_clip.x0;
+    const int xe = x1 < s_clip.x1 ? x1 : s_clip.x1;
+    if (x > xe) return none;
+    if (!s_clip.mask) {
+        *run_end = xe;
+        return x;
+    }
+    const uint8_t* row = s_clip.mask + (size_t)y * FB_CLIP_MASK_STRIDE;
+    /* First set bit at or after x. */
+    while (x <= xe) {
+        const unsigned b = (unsigned)row[x >> 3] >> (x & 7);
+        if (b == 0) { x = (x | 7) + 1; continue; }
+        x += __builtin_ctz(b);
+        break;
+    }
+    if (x > xe) return none;
+    /* First clear bit after it. */
+    int p = x + 1;
+    while (p <= xe) {
+        const unsigned b = ((unsigned)~row[p >> 3] & 0xFFu) >> (p & 7);
+        if (b == 0) { p = (p | 7) + 1; continue; }
+        p += __builtin_ctz(b);
+        break;
+    }
+    *run_end = (p - 1 < xe) ? p - 1 : xe;
+    return x;
+}
+
+void fb_clip_mark_dirty(int x0, int y0, int x1, int y1)
+{
+    if (x0 < s_clip.x0) x0 = s_clip.x0;
+    if (y0 < s_clip.y0) y0 = s_clip.y0;
+    if (x1 > s_clip.x1) x1 = s_clip.x1;
+    if (y1 > s_clip.y1) y1 = s_clip.y1;
+    if (x0 > x1 || y0 > y1) return;
+    fb_mark_rect_dirty(x0, y0, x1, y1);
+}
+
+/* Most writable runs one row can have: every other pixel. */
+#define FB_CLIP_MAX_RUNS ((SCREEN_W + 1) / 2)
+
+typedef struct {
+    int16_t x0, x1;
+} clip_run_t;
+
+/* Runs of row y in x0..x1. Returns the count. */
+static int row_runs(int y, int x0, int x1, clip_run_t* out)
+{
+    int n = 0;
+    int e = 0;
+    for (int s = fb_clip_next_run(y, x0, x1, &e); s <= x1; s = fb_clip_next_run(y, e + 1, x1, &e)) {
+        out[n].x0 = (int16_t)s;
+        out[n].x1 = (int16_t)e;
+        n++;
+        if (e >= x1) break;
+    }
+    return n;
+}
+
+esp_err_t fb_clip_for_each_rect(int x0, int y0, int x1, int y1,
+                                fb_clip_rect_fn fn, void* ctx)
+{
+    if (!fn) return ESP_ERR_INVALID_ARG;
+    if (y0 < s_clip.y0) y0 = s_clip.y0;
+    if (y1 > s_clip.y1) y1 = s_clip.y1;
+    if (x0 > x1 || y0 > y1) return ESP_OK;
+
+    /* Two run lists, swapped per row. Static: the clip is state of the one
+       drawing task, so this is not re-entered (fn must not call it). */
+    static clip_run_t runs_a[FB_CLIP_MAX_RUNS];
+    static clip_run_t runs_b[FB_CLIP_MAX_RUNS];
+    static bool busy = false;
+    if (busy) {
+        ESP_LOGE(TAG, "fb_clip_for_each_rect: re-entered from its callback");
+        return ESP_ERR_INVALID_STATE;
+    }
+    busy = true;
+
+    clip_run_t* prev = runs_a;
+    clip_run_t* cur  = runs_b;
+    int prev_n = 0;
+    int start_y = y0;   /* first row of the pending rects in prev */
+    esp_err_t err = ESP_OK;
+
+    for (int y = y0; y <= y1 + 1 && err == ESP_OK; ++y) {
+        const int n = (y <= y1) ? row_runs(y, x0, x1, cur) : 0;
+        bool same = (y <= y1) && (n == prev_n);
+        for (int i = 0; same && i < n; ++i) {
+            same = cur[i].x0 == prev[i].x0 && cur[i].x1 == prev[i].x1;
+        }
+        if (same) continue;
+        /* Flush the rects that ended on row y - 1. */
+        for (int i = 0; i < prev_n && err == ESP_OK; ++i) {
+            err = fn(prev[i].x0, start_y, prev[i].x1, y - 1, ctx);
+        }
+        clip_run_t* t = prev; prev = cur; cur = t;
+        prev_n = n;
+        start_y = y;
+    }
+    busy = false;
+    return err;
+}
+
+/* fb_mark_rect_dirty cut to the clip box. */
+static inline void mark_clipped(int x0, int y0, int x1, int y1)
+{
+    fb_clip_mark_dirty(x0, y0, x1, y1);
+}
+
 /* Clipped horizontal span x0..x1 (inclusive) on row y. No dirty mark. */
 static inline void hspan(int x0, int x1, int y, uint16_t c)
 {
-    if (y < 0 || y >= SCREEN_H) return;
     if (x0 > x1) { int t = x0; x0 = x1; x1 = t; }
-    x0 = imax(x0, 0);
-    x1 = imin(x1, SCREEN_W - 1);
-    if (x0 > x1) return;
-    fill_row32(&framebuffer[(size_t)y * SCREEN_W + x0], x1 - x0 + 1, c);
+    int e = 0;
+    for (int s = fb_clip_next_run(y, x0, x1, &e); s <= x1; s = fb_clip_next_run(y, e + 1, x1, &e)) {
+        fill_row32(&framebuffer[(size_t)y * SCREEN_W + s], e - s + 1, c);
+        if (e >= x1) break;
+    }
+}
+
+/* Clipped filled box, inclusive. No dirty mark. */
+static void fill_box(int x0, int y0, int x1, int y1, uint16_t c)
+{
+    if (x0 > x1 || y0 > y1) return;
+    if (y0 < s_clip.y0) y0 = s_clip.y0;
+    if (y1 > s_clip.y1) y1 = s_clip.y1;
+    for (int y = y0; y <= y1; ++y) hspan(x0, x1, y, c);
 }
 
 static inline void put_px(int x, int y, uint16_t c)
 {
-    if (x >= 0 && x < SCREEN_W && y >= 0 && y < SCREEN_H)
+    if (clip_test(x, y))
         framebuffer[(size_t)y * SCREEN_W + x] = c;
 }
 
@@ -116,62 +283,71 @@ void fb_clear(uint16_t color)
 {
     if (!framebuffer) return;
     color = lcd_color(color);
-    fill_row32(framebuffer, SCREEN_W * SCREEN_H, color);
-    fb_mark_all_dirty();
+    if (!s_clip.mask && s_clip.x0 == 0 && s_clip.y0 == 0 &&
+        s_clip.x1 == SCREEN_W - 1 && s_clip.y1 == SCREEN_H - 1) {
+        fill_row32(framebuffer, SCREEN_W * SCREEN_H, color);
+        fb_mark_all_dirty();
+        return;
+    }
+    fill_box(s_clip.x0, s_clip.y0, s_clip.x1, s_clip.y1, color);
+    mark_clipped(s_clip.x0, s_clip.y0, s_clip.x1, s_clip.y1);
+}
+
+/* Rect geometry: clamp the size so x + w cannot overflow, and the border
+   thickness to half the smaller side. Returns false for an empty rect. */
+static bool rect_geom(int* x, int* y, int* w, int* h, int* bt)
+{
+    if (*w <= 0 || *h <= 0) return false;
+    *x = iclamp(*x);
+    *y = iclamp(*y);
+    *w = imin(*w, 2 * FB_COORD_LIMIT);
+    *h = imin(*h, 2 * FB_COORD_LIMIT);
+    if (*bt * 2 > *w) *bt = *w / 2;
+    if (*bt * 2 > *h) *bt = *h / 2;
+    return true;
 }
 
 void fb_rect(bool isfilled, uint16_t borderThickness,
     int x, int y, int w, int h,
     uint16_t color, uint16_t secondarycolor)
 {
-if (!framebuffer) return;
-color = lcd_color(color);
-secondarycolor = lcd_color(secondarycolor);
-if (x < 0) { w += x; x = 0; }
-if (y < 0) { h += y; y = 0; }
-if (x + w > SCREEN_W) w = SCREEN_W - x;
-if (y + h > SCREEN_H) h = SCREEN_H - y;
-if (w <= 0 || h <= 0) return;
+    if (!framebuffer) return;
+    int bt = borderThickness;
+    if (!rect_geom(&x, &y, &w, &h, &bt)) return;
+    color = lcd_color(color);
+    secondarycolor = lcd_color(secondarycolor);
+    const int x1 = x + w - 1, y1 = y + h - 1;
 
-if (borderThickness * 2 > w) borderThickness = w / 2;
-if (borderThickness * 2 > h) borderThickness = h / 2;
-
-// Border
-if (borderThickness > 0) {
-for (int py = y; py < y + borderThickness; py++) {
-   fill_row32(&framebuffer[py * SCREEN_W + x], w, secondarycolor);
-}
-// ... same for bottom border ...
-for (int py = y + h - borderThickness; py < y + h; py++) {
-   fill_row32(&framebuffer[py * SCREEN_W + x], w, secondarycolor);
-}
-
-// left/right sides (simplified)
-for (int py = y + borderThickness; py < y + h - borderThickness; py++) {
-   uint16_t* row = &framebuffer[py * SCREEN_W];
-   for (int i = 0; i < borderThickness; i++) {
-       row[x + i] = secondarycolor;
-       row[x + w - borderThickness + i] = secondarycolor;
-   }
-}
+    // Border: top, bottom, then the left/right sides between them.
+    // Placed on the rect as given and clipped after, so an off-screen edge
+    // is not redrawn at the screen edge.
+    if (bt > 0) {
+        fill_box(x, y, x1, y + bt - 1, secondarycolor);
+        fill_box(x, y1 - bt + 1, x1, y1, secondarycolor);
+        fill_box(x, y + bt, x + bt - 1, y1 - bt, secondarycolor);
+        fill_box(x1 - bt + 1, y + bt, x1, y1 - bt, secondarycolor);
+    }
+    // Fill
+    // (the esp_task_wdt_reset() that was in the fill loop moved to the task
+    //  loops; a draw primitive should not feed the watchdog)
+    if (isfilled) {
+        fill_box(x + bt, y + bt, x1 - bt, y1 - bt, color);
+    }
+    mark_clipped(x, y, x1, y1);
 }
 
-// Fill
-if (isfilled) {
-int fx = x + borderThickness;
-int fy = y + borderThickness;
-int fw = w - borderThickness * 2;
-int fh = h - borderThickness * 2;
-if (fw > 0 && fh > 0) {
-   for (int py = fy; py < fy + fh; py++) {
-       fill_row32(&framebuffer[py * SCREEN_W + fx], fw, color);
-       // ← This prevents WDT  // yield every 8 lines  (the esp_task_wdt_reset() that was here moved
-       //   to the task loops; a draw primitive should not feed the watchdog)
-   }
-}
-}
-
-fb_mark_rect_dirty(x, y, x + w - 1, y + h - 1);
+/* Dashed horizontal row y, x0..x1, phase counted from xorigin. */
+static void dash_row(int y, int x0, int x1, int xorigin, int period, int seg,
+                     uint16_t a, uint16_t b)
+{
+    int e = 0;
+    for (int s = fb_clip_next_run(y, x0, x1, &e); s <= x1; s = fb_clip_next_run(y, e + 1, x1, &e)) {
+        uint16_t* dst = &framebuffer[(size_t)y * SCREEN_W];
+        for (int px = s; px <= e; ++px) {
+            dst[px] = (((px - xorigin) % period) >= seg) ? b : a;
+        }
+        if (e >= x1) break;
+    }
 }
 
 void fb_rect_border(bool isfilled, uint16_t borderThickness,
@@ -179,60 +355,33 @@ void fb_rect_border(bool isfilled, uint16_t borderThickness,
                     uint16_t colorA, uint16_t colorB, uint8_t segment_len)
 {
     if (!framebuffer) return;
+    int bt = borderThickness;
+    if (!rect_geom(&x, &y, &w, &h, &bt)) return;
     colorA = lcd_color(colorA);
     colorB = lcd_color(colorB);
     if (segment_len < 1) segment_len = 1;
+    const int seg = segment_len;
+    const int period = seg * 2;
+    const int x1 = x + w - 1, y1 = y + h - 1;
 
-    if (x < 0) { w += x; x = 0; }
-    if (y < 0) { h += y; y = 0; }
-    if (x + w > SCREEN_W) w = SCREEN_W - x;
-    if (y + h > SCREEN_H) h = SCREEN_H - y;
-    if (w <= 0 || h <= 0) return;
+    // Top & Bottom: dash phase runs along x from the rect's left edge.
+    for (int py = imax(y, s_clip.y0); py <= imin(y + bt - 1, s_clip.y1); py++)
+        dash_row(py, x, x1, x, period, seg, colorA, colorB);
+    for (int py = imax(y1 - bt + 1, s_clip.y0); py <= imin(y1, s_clip.y1); py++)
+        dash_row(py, x, x1, x, period, seg, colorA, colorB);
 
-    if (borderThickness * 2 > w) borderThickness = w / 2;
-    if (borderThickness * 2 > h) borderThickness = h / 2;
-
-    int period = segment_len * 2;
-
-    // Top & Bottom
-    for (int py = y; py < y + borderThickness; py++) {
-        uint16_t *dst = &framebuffer[py * SCREEN_W + x];
-        for (int px = 0; px < w; px++) {
-            bool toggle = ((px % period) >= segment_len);
-            dst[px] = toggle ? colorB : colorA;
-        }
-    }
-    for (int py = y + h - borderThickness; py < y + h; py++) {
-        uint16_t *dst = &framebuffer[py * SCREEN_W + x];
-        for (int px = 0; px < w; px++) {
-            bool toggle = ((px % period) >= segment_len);
-            dst[px] = toggle ? colorB : colorA;
-        }
-    }
-
-    // Left & Right
-    for (int py = y + borderThickness; py < y + h - borderThickness; py++) {
-        bool toggle = (((py - y) % period) >= segment_len);
-        uint16_t *row = &framebuffer[py * SCREEN_W];
-        for (int i = 0; i < borderThickness; i++) {
-            row[x + i] = toggle ? colorB : colorA;
-            row[x + w - borderThickness + i] = toggle ? colorB : colorA;
-        }
+    // Left & Right: dash phase runs along y from the rect's top edge.
+    for (int py = imax(y + bt, s_clip.y0); py <= imin(y1 - bt, s_clip.y1); py++) {
+        const uint16_t c = (((py - y) % period) >= seg) ? colorB : colorA;
+        hspan(x, x + bt - 1, py, c);
+        hspan(x1 - bt + 1, x1, py, c);
     }
 
     // Fill
     if (isfilled) {
-        int fx = x + borderThickness;
-        int fy = y + borderThickness;
-        int fw = w - borderThickness * 2;
-        int fh = h - borderThickness * 2;
-        if (fw > 0 && fh > 0) {
-            for (int py = fy; py < fy + fh; py++)
-                fill_row32(&framebuffer[py * SCREEN_W + fx], fw, colorA);
-        }
+        fill_box(x + bt, y + bt, x1 - bt, y1 - bt, colorA);
     }
-
-    fb_mark_rect_dirty(x, y, x + w - 1, y + h - 1);
+    mark_clipped(x, y, x1, y1);
 }
 
 void fb_line(int x0, int y0, int x1, int y1, uint16_t color)
@@ -241,32 +390,34 @@ void fb_line(int x0, int y0, int x1, int y1, uint16_t color)
     color = lcd_color(color);
     x0 = iclamp(x0); y0 = iclamp(y0); x1 = iclamp(x1); y1 = iclamp(y1);
     line_raw(x0, y0, x1, y1, color);
-    fb_mark_rect_dirty(imin(x0, x1), imin(y0, y1), imax(x0, x1), imax(y0, y1));
+    mark_clipped(imin(x0, x1), imin(y0, y1), imax(x0, x1), imax(y0, y1));
 }
 
 void fb_draw_bitmap(int dst_x, int dst_y, int w, int h, const uint16_t* bitmap)
 {
     if (!framebuffer || !bitmap || w <= 0 || h <= 0) return;
+    dst_x = iclamp(dst_x);
+    dst_y = iclamp(dst_y);
 
-    int start_x = dst_x < 0 ? 0 : dst_x;
-    int start_y = dst_y < 0 ? 0 : dst_y;
-    int end_x   = (dst_x + w > SCREEN_W) ? SCREEN_W : dst_x + w;
-    int end_y   = (dst_y + h > SCREEN_H) ? SCREEN_H : dst_y + h;
-
-    if (start_x >= end_x || start_y >= end_y) return;
-
-    const int n = end_x - start_x;
-    for (int y = start_y; y < end_y; y++) {
-        int sy = y - dst_y;
-        uint16_t* dst = &framebuffer[y * SCREEN_W + start_x];
-        const uint16_t* src = &bitmap[sy * w + (start_x - dst_x)];
-        if (lcd_byteswap) {
-            for (int i = 0; i < n; ++i) dst[i] = lcd_color(src[i]);
-        } else {
-            memcpy(dst, src, (size_t)n * sizeof(uint16_t));
+    const int x1 = dst_x + w - 1;
+    const int ys = imax(dst_y, s_clip.y0);
+    const int ye = imin(dst_y + h - 1, s_clip.y1);
+    for (int y = ys; y <= ye; y++) {
+        const uint16_t* srow = &bitmap[(size_t)(y - dst_y) * w];
+        int e = 0;
+        for (int s = fb_clip_next_run(y, dst_x, x1, &e); s <= x1; s = fb_clip_next_run(y, e + 1, x1, &e)) {
+            uint16_t* dst = &framebuffer[(size_t)y * SCREEN_W + s];
+            const uint16_t* src = srow + (s - dst_x);
+            const int n = e - s + 1;
+            if (lcd_byteswap) {
+                for (int i = 0; i < n; ++i) dst[i] = lcd_color(src[i]);
+            } else {
+                memcpy(dst, src, (size_t)n * sizeof(uint16_t));
+            }
+            if (e >= x1) break;
         }
     }
-    fb_mark_rect_dirty(start_x, start_y, end_x - 1, end_y - 1);
+    mark_clipped(dst_x, dst_y, x1, dst_y + h - 1);
 }
 
 // ===================================================================
@@ -319,7 +470,7 @@ void fb_circle(int cx, int cy, int r, shapefillpattern mode,
     r = imin(r, FB_COORD_LIMIT);
     if (parts.fill)   circle_fill(cx, cy, r, lcd_color(fillColor));
     if (parts.border) circle_outline(cx, cy, r, lcd_color(borderColor));
-    fb_mark_rect_dirty(cx - r, cy - r, cx + r, cy + r);
+    mark_clipped(cx - r, cy - r, cx + r, cy + r);
 }
 
 /* Scanline fill. Rows outside the screen are skipped, so the cost is the
@@ -335,8 +486,8 @@ static void triangle_fill(int x0, int y0, int x1, int y1, int x2, int y2, uint16
         hspan(imin(x0, imin(x1, x2)), imax(x0, imax(x1, x2)), y0, c);
         return;
     }
-    const int ys = imax(y0, 0);
-    const int ye = imin(y2, SCREEN_H - 1);
+    const int ys = imax(y0, s_clip.y0);
+    const int ye = imin(y2, s_clip.y1);
     for (int y = ys; y <= ye; ++y) {
         const int xa = x0 + (x2 - x0) * (y - y0) / (y2 - y0);
         int xb;
@@ -367,7 +518,7 @@ void fb_triangle(int x0, int y0, int x1, int y1, int x2, int y2,
         line_raw(x1, y1, x2, y2, bc);
         line_raw(x2, y2, x0, y0, bc);
     }
-    fb_mark_rect_dirty(imin(x0, imin(x1, x2)), imin(y0, imin(y1, y2)),
+    mark_clipped(imin(x0, imin(x1, x2)), imin(y0, imin(y1, y2)),
                        imax(x0, imax(x1, x2)), imax(y0, imax(y1, y2)));
 }
 
@@ -418,7 +569,7 @@ void fb_ngon(int cx, int cy, int r, uint8_t sides,
             px = nx; py = ny;
         }
     }
-    fb_mark_rect_dirty(bx0, by0, bx1, by1);
+    mark_clipped(bx0, by0, bx1, by1);
 }
 
 // ===================================================================
@@ -515,7 +666,7 @@ void fb_draw_text(uint8_t angle, int x, int y, const char* str,
                         int sx = px + s * ux + t * ax;
                         int sy = py + s * uy + t * ay;
 
-                        if (sx >= 0 && sx < SCREEN_W && sy >= 0 && sy < SCREEN_H) {
+                        if (clip_test(sx, sy)) {
                             framebuffer[sy * SCREEN_W + sx] = color;
                         }
                     }
@@ -542,6 +693,6 @@ void fb_draw_text(uint8_t angle, int x, int y, const char* str,
     mark_rows_dirty(y0 - 1, y1 + 1); */
     int x0, y0, x1, y1;
     if (fb_text_aabb(angle, x, y, cursor, fdat.fcs, size, &x0, &y0, &x1, &y1))
-        fb_mark_rect_dirty(x0, y0, x1, y1);
+        mark_clipped(x0, y0, x1, y1);
 //
 }

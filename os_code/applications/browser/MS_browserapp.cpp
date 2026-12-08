@@ -106,7 +106,7 @@ const char* BrowserApp::page_kernel() {
 tick rate, capabilities, and a factory. Focus owns input via
 <code>route_input_to_focused</code>.</p>
 <h2>Drawing</h2>
-<p><code>WinDraw</code>: background → rich text → <b>DrawCanvas</b> → border.
+<p><code>Window::paint</code>: background → rich text → <b>DrawCanvas</b> → border.
 Canvas must paint <i>after</i> the fill or sprites are wiped.</p>
 <h2>DataPool</h2>
 <p>Software MMU: RAM/PSRAM buffers with READ_ONLY / READ_WRITE / EXCLUSIVE
@@ -182,13 +182,15 @@ void BrowserApp::on_start() {
         navigate("about:home", true);
     }
     // Force a full WM pass so the first frame is not blank
+    // (from this task it asks the compositor for a forced frame)
     WindowManager::getInstance().UpdateAll(true, true, false, false);
 }
 
 void BrowserApp::on_stop() {
     if (win) {
         win->enable_refresh_override = false;
-        WindowManager::getInstance().restore_from_fullscreen();
+        // Ends fullscreen only if this window still holds it.
+        WindowManager::getInstance().restore_from_fullscreen(win);
         WindowManager::getInstance().unregisterWindow(win);
         win.reset();
     }

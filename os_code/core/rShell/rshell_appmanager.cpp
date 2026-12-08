@@ -272,8 +272,9 @@ void appManager::set_focused_app(std::shared_ptr<AppBase> app) {
     if (auto win = app->get_main_window()) {
         win->window_highlighted = true;
         win->dirty = true;
-        win->set_layer(FULLSCREEN_LAYER);
-        ref_wm.SortWindowsByLayer();
+        // raise_to_front also puts it above other windows already at the
+        // top layer (set_layer + sort alone left their order to the sort).
+        ref_wm.raise_to_front(win);
         ESP_LOGD(TAG, "Highlighted + raised window for focused app: %s", app->get_app_name());
     } else {
         ESP_LOGD(TAG, "Focused %s with no window yet", app->get_app_name());

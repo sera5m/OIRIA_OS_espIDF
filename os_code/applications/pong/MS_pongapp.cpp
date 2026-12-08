@@ -495,11 +495,11 @@ void PongApp::tick_app(uint32_t delta_ms) {
 void PongApp::on_draw() {
     if (!pong_window) return;
 
-    // Score text only here. Paddles/ball are drawn inside Window::WinDraw()
+    // Score text only here. Paddles/ball are drawn inside Window::paint()
     // via DrawCanvas() → Canvas::Draw() → AnimWorld::draw(), AFTER the
     // solid background fill (so they are not wiped).
     // Prediction lines are drawn in tick after WM has painted, if needed;
-    // for reliability we also mark dirty so WinDraw runs every frame.
+    // for reliability we also mark dirty so the window is painted every frame.
     pong_window->dirty = true;
 }
 

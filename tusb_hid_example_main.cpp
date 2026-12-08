@@ -546,6 +546,9 @@ TaskHandle_t core1TaskHandle = NULL;
 
 void core1_createData(void* pv) {
 	esp_task_wdt_add(NULL); 
+	// This task is the compositor: the only one that paints. UpdateAll from
+	// any other task just asks it for a frame.
+	WindowManager::getInstance().bind_compositor_task();
 	
 	
     while (1) {

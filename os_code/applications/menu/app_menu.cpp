@@ -157,8 +157,9 @@ void app_launcher_menu::on_start()
 void app_launcher_menu::on_stop()
 {
     ESP_LOGI(TAG, "app_launcher_menu stopped");
-    WindowManager::getInstance().restore_from_fullscreen();
     if (menu_window) {
+        // Ends fullscreen only if the menu still holds it.
+        WindowManager::getInstance().restore_from_fullscreen(menu_window);
         WindowManager::getInstance().unregisterWindow(menu_window);
         menu_window.reset();
     }

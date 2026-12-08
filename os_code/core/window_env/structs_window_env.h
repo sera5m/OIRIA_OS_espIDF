@@ -134,3 +134,27 @@ struct BackgroundCfg {
     BgCurveCfg  curves[WENV_BG_MAX_CURVES];
     uint8_t     curve_count = 0;
 };
+
+/* Window drawing settings (Window::paint). The defaults are the values the
+   draw code had inline before they moved here. */
+struct WinDrawCfg {
+    int16_t  top_bar_height         = 24;  /* name bar (WIN_OPT_SHOW_TOP_BAR_MENU / ShowNameAtTopOfWindow) */
+    int16_t  top_bar_text_dx        = 6;   /* name text offset from the bar's left edge */
+    int16_t  top_bar_text_dy        = 4;   /* and from its top */
+    int16_t  top_bar_text_margin    = 40;  /* the name wraps at bar width minus this */
+    int16_t  text_pad               = 2;   /* logical padding around window text */
+    int16_t  text_line_gap          = 2;   /* pixels between text lines */
+    uint8_t  text_size_max          = 16;  /* largest <size=> tag accepted */
+    uint8_t  highlight_thickness    = 2;   /* focused window: dashed border width */
+    uint8_t  highlight_dash_px      = 8;   /* dash length */
+    uint8_t  highlight_blink_frames = 10;  /* frames between dash color swaps */
+    uint16_t bg_tile_px             = 32;  /* window background tile edge (generate_pattern draws waves for 32) */
+};
+inline constexpr WinDrawCfg win_draw_cfg_default{};
+
+/* Window manager frame settings (WindowManager::UpdateAll). */
+struct WmFrameCfg {
+    uint32_t min_frame_interval_ms = 33;  /* about 30 FPS cap for frames that are not forced */
+    uint8_t  yield_every_windows   = 4;   /* vTaskDelay(1) after this many painted windows */
+};
+inline constexpr WmFrameCfg wm_frame_cfg_default{};

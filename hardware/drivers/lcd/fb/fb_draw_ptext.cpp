@@ -3,6 +3,7 @@
 #include "esp_log.h"
 #include <string.h>
 #include <math.h>               // ← added for sqrtf, cosf, sinf
+#include <algorithm>            // std::fill (background blocks)
 
 #include <stdint.h>
 #include <stdbool.h>
@@ -142,13 +143,15 @@ void fb_draw_ptext(
                 cursor++;
                 continue;
             }
-            if (min_x < 0) min_x = 0;
-            if (min_y < 0) min_y = 0;
-            if (max_x > SCREEN_W - 1) max_x = SCREEN_W - 1;
-            if (max_y > SCREEN_H - 1) max_y = SCREEN_H - 1;
+            // Clipped to the screen and the current clip region (fb_clip_set).
             for (int py = min_y; py <= max_y; py++) {
-                for (int px = min_x; px <= max_x; px++) {
-                    framebuffer[py * SCREEN_W + px] = blockBackground_color;
+                int e = 0;
+                for (int s = fb_clip_next_run(py, min_x, max_x, &e); s <= max_x;
+                     s = fb_clip_next_run(py, e + 1, max_x, &e)) {
+                    std::fill(framebuffer + (size_t)py * SCREEN_W + s,
+                              framebuffer + (size_t)py * SCREEN_W + e + 1,
+                              blockBackground_color);
+                    if (e >= max_x) break;
                 }
             }
             
@@ -204,8 +207,7 @@ void fb_draw_ptext(
                         int sx = px + s * ux + t * ax;
                         int sy = py + s * uy + t * ay;
 
-                        if (sx >= 0 && sx < SCREEN_W &&
-                            sy >= 0 && sy < SCREEN_H)
+                        if (fb_clip_test(sx, sy))
                             framebuffer[sy * SCREEN_W + sx] = color;
                     }
                 }
@@ -217,5 +219,5 @@ void fb_draw_ptext(
 
     int x0, y0, x1, y1;
     if (fb_text_aabb(angle, x, y, nchars, fdat.fcs, size, &x0, &y0, &x1, &y1))
-        fb_mark_rect_dirty(x0, y0, x1, y1);
+        fb_clip_mark_dirty(x0, y0, x1, y1);
 }

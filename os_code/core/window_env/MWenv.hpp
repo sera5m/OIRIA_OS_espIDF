@@ -36,6 +36,7 @@
 #include "PsramBackgroundTile.hpp"
 #include "Canvas.hpp"
 #include "wenv_background.hpp"
+#include "wenv_compose.hpp"
 #include "enums_window_env.h"
 #include "structs_window_env.h"
 
@@ -224,9 +225,12 @@ public:
     SemaphoreHandle_t text_mtx = nullptr;
 
     /* HaltDrawing/ResumeDrawing: window-level freeze. A halted window stays
-       visible and hit-testable, but WinDraw() returns early, so its last
-       frame stays on screen. They are not used to hide a window. Hiding and
-       the fullscreen suspend use the visibility state below. */
+       visible and hit-testable and is never painted, so its last frame stays
+       on screen: the compositor counts it as opaque cover, so the background
+       and lower windows do not paint over it either (wenv_compose.hpp).
+       Moving or resizing a halted window does not repaint it; resume first.
+       They are not used to hide a window. Hiding and the fullscreen suspend
+       use the visibility state below. */
     void HaltDrawing();
     void ResumeDrawing();
 
@@ -242,7 +246,8 @@ public:
     void claim_os_layer();   /* only the OS may call this */
     void set_size(uint16_t width, uint16_t height);
 
-    bool window_highlighted = false;
+    /* Written by appManager and read by the compositor task. */
+    std::atomic<bool> window_highlighted{false};
 
     void get_physical_bounds(int& out_x, int& out_y, int& out_w, int& out_h);
     /* get_physical_bounds() as a WenvRect (screen space, clamped). */
@@ -250,7 +255,9 @@ public:
 
     explicit Window(const WindowCfg& cfg, const std::string& initialContent = "");
 
-    void WinDraw();
+    /* No public draw call: the window manager's frame (UpdateAll on the
+       compositor task) is the only code that paints windows. Set dirty (or
+       call a setter that does) to get repainted. */
 
     void SetText(const char* newText);
     void SetText(std::string_view text);
@@ -300,15 +307,19 @@ public:
     uint16_t win_internal_optionsBitmask   = 0;
     float    UpdateTickRate = 0.5f;
 
-    bool     dirty         = true;
+    /* Set by any task to ask for a repaint; cleared by the compositor. */
+    std::atomic<bool> dirty{true};
     uint64_t lastUpdateTime = 0;
     uint16_t bgPrimaryColor   = 0;
     uint16_t bgSecondaryColor = 0;
 
     void setupBackgroundTile();
 
-    bool enable_refresh_override = false;
+    /* Repaint every frame while set. */
+    std::atomic<bool> enable_refresh_override{false};
 
+    /* Physical top-left of the frame being painted (set before any drawing,
+       so text, the canvas and widgets use this frame's position). */
     uint16_t currentPhysX = 0;
     uint16_t currentPhysY = 0;
 
@@ -324,6 +335,38 @@ private:
        dirty so it repaints when it comes back. Callers pick a legal transition. */
     void set_visibility(WindowVisibility v);
 
+    /* Frame interface, compositor task only (WindowManager::UpdateAll, with
+       the window manager lock held):
+         begin_frame()  once per frame: geometry, tokenizing, tile bake,
+                        blink tick. Returns the layer for wenv_compose.
+         paint()        draws the whole window; the caller has set the
+                        framebuffer clip to the pixels that need it.
+         end_frame()    clears dirty after a frame that repainted it. */
+    WenvComposeLayer begin_frame(bool force);
+    void paint();
+    void end_frame();
+    /* Paints every pixel of its rect: opaque cover for the compositor.
+       WIN_OPT_TRANSPARENCY and BgFillType::Transparent windows are not. */
+    bool is_opaque() const;
+    void paint_body();
+    void paint_text();
+    /* Bake the background tile for this pattern, colors, rotation and
+       framebuffer byte order. ESP_OK when the tile can be blitted. */
+    esp_err_t prepare_bg_tile();
+    esp_err_t rotate_bg_tile(int rot);
+
+    struct FrameGeom {
+        int x = 0, y = 0, w = 0, h = 0;   /* physical rect, clamped like screen_rect() */
+        int rot = 0;
+        int rawW = 0, rawH = 0;           /* logical size (before rotation) */
+        bool redraw = false;              /* repaint asked for this frame */
+        bool tile_ok = false;             /* tiled body can be blitted */
+    };
+    FrameGeom frame_;
+    uint16_t blink_frames_ = 0;           /* highlight dash blink, per window */
+    uint16_t last_logged_x_ = 0xFFFF;     /* position-change log, per window */
+    uint16_t last_logged_y_ = 0xFFFF;
+
     std::atomic<WindowVisibility> visibility_{WIN_VIS_SHOWN};
     std::atomic<bool> drawing_halted{false};
     std::shared_ptr<Canvas> m_canvas;
@@ -332,6 +375,13 @@ private:
     BgFillType lastBackgroundPattern = BgFillType::Solid;
     uint16_t   lastPrimaryColor      = 0;
     uint16_t   lastSecondaryColor    = 0;
+    /* The baked tile: rotation and byte order it was made for, and its size
+       after rotation. bgTileValid is false until the first bake. */
+    uint8_t    bgTileRotation        = 0;
+    bool       bgTileSwapped         = false;
+    bool       bgTileValid           = false;
+    uint16_t   bgTileW               = 0;
+    uint16_t   bgTileH               = 0;
 
     bool isTokenized = false;
 
@@ -362,9 +412,11 @@ struct WindowAndUpdateInterval {
           UpdateTickRate(static_cast<int>(Win->UpdateTickRate * 1000))
     {}
 
+    /* Asks the compositor for a repaint (it was a direct WinDraw() from
+       the caller's task, a second framebuffer writer). */
     void updateIfValid() {
         if (auto WinPtr = windowWeakPtr.lock()) {
-            WinPtr->WinDraw();
+            WinPtr->dirty = true;
         }
     }
 };
@@ -423,6 +475,20 @@ private:
 // Does not own focus. appManager is the only writer of window_highlighted
 // and of the focus raise. UpdateAll samples the focus epoch before drawing
 // and acks that sample after, so a mid-frame focus waits for the next frame.
+//
+// Locking: one recursive mutex (lock_) guards `windows`, vis_cache, fs_state,
+// the toolbar state and every window's geometry/layer/visibility. Every
+// public method takes it, and so do Window::set_position/set_size/set_layer/
+// claim_os_layer/set_visibility. UpdateAll holds it for the whole frame, so
+// a frame never sees a half-done add, remove, reorder or move. Recursive
+// because the API nests (make_window_fullscreen -> restore_from_fullscreen,
+// unregisterWindow -> restore_from_fullscreen, set_layer from inside the
+// window manager). Lock order: lock_ before Window::text_mtx; nothing that
+// holds text_mtx may call into the window manager.
+//
+// Framebuffer: only the compositor task paints. core1 binds itself with
+// bind_compositor_task(); UpdateAll from any other task only asks for a
+// frame (request_frame) and returns.
 class WindowManager {
 public:
     static WindowManager& getInstance() {
@@ -431,10 +497,33 @@ public:
     }
 
     void DebugPrintWindowDOM() const;
+    /* One frame. On the bound compositor task it paints; from any other
+       task it is request_frame(force). Before a task is bound (boot) the
+       caller paints. */
     void UpdateAll(bool force = false,
                    bool ToolbarUpdate = true,
                    bool repositionWindows = true,
                    bool draw_toolbar_ontop = true);
+    /* The calling task becomes the only one that paints (core1_createData
+       calls this once before its loop). */
+    void bind_compositor_task();
+    /* Any task: the next frame runs even if nothing is dirty; force also
+       skips the frame-rate cap and repaints every window once. */
+    void request_frame(bool force);
+
+    /* RAII hold of the window manager lock. For code outside the window
+       manager that has to read or change several windows as one step. */
+    class Lock {
+    public:
+        explicit Lock(const WindowManager& wm) : wm_(wm) { wm_.lock(); }
+        ~Lock() { wm_.unlock(); }
+        Lock(const Lock&) = delete;
+        Lock& operator=(const Lock&) = delete;
+    private:
+        const WindowManager& wm_;
+    };
+    void lock() const;
+    void unlock() const;
 
     /* Removes null entries only. Hidden and suspended windows are kept:
        only unregisterWindow() removes a live window. */
@@ -463,8 +552,9 @@ public:
     esp_err_t set_theme(const ui_style_t& theme);
     ui_style_t get_theme() const;
     /* Paint the background into one rect of the framebuffer, exactly as a
-       full repaint would. Compositor task only (UpdateAll or a WinDraw()
-       called from it), because it writes the framebuffer. A transparent
+       full repaint would. Compositor task only (UpdateAll or a window's
+       paint called from it), because it writes the framebuffer. Inside a
+       window's paint it is cut to that window's clip like any other draw. A transparent
        panel calls this for its own rect before drawing its content, and can
        pass a palette from wenv_bg_palette() to tint the background.
        ESP_ERR_INVALID_STATE if there is no framebuffer. */
@@ -504,7 +594,7 @@ public:
         std::shared_ptr<Window> win;
     };
     void rebuild_vis_cache();
-    void invalidate_vis_cache() { vis_cache.clear(); }
+    void invalidate_vis_cache();
     std::shared_ptr<Window> window_at(int sx, int sy);
 
     /* Hit test across open windows. Returns the widget under x,y and the window it lives in. */
@@ -526,10 +616,13 @@ public:
        nothing. Calling it for a different window ends the current fullscreen
        first. */
     void make_window_fullscreen(std::shared_ptr<Window> win);
-    /* Puts back the fullscreen window's layer, position, size and border,
-       resumes only the windows that fullscreen suspended, restores the toolbar
-       state from before, and repaints everything. */
-    void restore_from_fullscreen();
+    /* Ends fullscreen for `win`: puts back its layer, position, size and
+       border, resumes only the windows that fullscreen suspended, restores
+       the toolbar state from before, and repaints everything.
+       ESP_ERR_INVALID_ARG for a null window, ESP_ERR_INVALID_STATE when
+       `win` is not the fullscreen window (nothing changes then, so an app
+       cannot end another app's fullscreen). */
+    esp_err_t restore_from_fullscreen(std::shared_ptr<Window> win);
     void ResetTheRepositioning();
 
 private:
@@ -558,9 +651,6 @@ private:
        Used by UpdateAll, rebuild_vis_cache and DebugPrintWindowDOM. */
     bool is_drawable(const std::shared_ptr<Window>& w) const;
     bool is_registered(const std::shared_ptr<Window>& w) const;
-    /* True when the active fullscreen window is opaque, so the background
-       would be fully covered. */
-    bool fullscreen_hides_background() const;
 
     /* Background surface. The compositor task (UpdateAll) owns bg_ and is
        the only code that renders it. Other tasks reach it only through
@@ -577,8 +667,26 @@ private:
     WenvBackground    bg_;
     WenvBgDamage      bg_damage_;
     void apply_pending_background();
-    /* Paint this frame's damage. Returns true when anything was painted. */
-    bool paint_background_damage(bool covered);
+    /* Paint the background inside the current framebuffer clip, one rect
+       per run of the clip mask. */
+    esp_err_t paint_background_clip();
+    /* Plan and paint one frame (lock held). Returns true if anything was
+       painted. */
+    bool compose_frame(bool force);
+
+    /* Occlusion planner and the per-frame layer list (reused, no per-frame
+       allocation once grown). */
+    WenvCompositor compositor_;
+    std::vector<WenvComposeLayer> frame_layers_;
+    std::vector<std::shared_ptr<Window>> frame_windows_;
+
+    mutable StaticSemaphore_t lock_buf_;
+    SemaphoreHandle_t lock_ = nullptr;
+    std::atomic<TaskHandle_t> compositor_task_{nullptr};
+    std::atomic<bool> frame_requested_{false};
+    std::atomic<bool> force_requested_{false};
+    WmFrameCfg frame_cfg_ = wm_frame_cfg_default;
+    uint32_t last_update_ms_ = 0;
 
     bool windows_repositioned = false;
 

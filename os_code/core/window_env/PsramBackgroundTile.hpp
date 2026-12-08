@@ -57,8 +57,9 @@ struct p_bgTile_cfg {
 // All coordinates are signed int: a tile placed partly off the left or top
 // edge has a negative targetX/targetY. (They were uint16_t, so a negative
 // position wrapped to ~65535 and the tile vanished.)
-// The clip rect is intersected with the screen once, before copying; each
-// row is then one copy, with no per-pixel checks.
+// The clip rect is intersected with the screen and the framebuffer clip box
+// (fb_clip_set) once, before copying; each row is then one copy, or one copy
+// per writable run when the framebuffer clip has a mask.
 // Each blit marks its clipped destination rect dirty (fb_mark_rect_dirty).
 // ---------------------------------------------------------------------------
 
@@ -108,8 +109,8 @@ public:
     /* True if row_run exists and matches the current framebuffer byte order. */
     bool row_run_valid() const;
     /* Copy screen rows y0..y1 (inclusive), columns x0..x1 (inclusive), from
-       the row run, with the tile grid anchored at screen (0, 0). Marks the
-       rect dirty. ESP_ERR_INVALID_STATE if the row run is not valid. */
+       the row run, with the tile grid anchored at screen (0, 0), inside the
+       framebuffer clip (fb_clip_set). Marks the rect dirty. ESP_ERR_INVALID_STATE if the row run is not valid. */
     esp_err_t blit_row_run(uint16_t* framebuffer, int x0, int y0, int x1, int y1) const;
 
     ~PsramBackgroundTile();

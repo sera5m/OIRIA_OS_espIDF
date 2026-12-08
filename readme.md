@@ -167,10 +167,12 @@ WINDOW(7)
            window_highlighted
            colors, text scale, background tile
 
-       WinDraw() is the draw. If the window is not highlighted and not
-       dirty and has no refresh override, it returns immediately. Otherwise
-       it tokenizes the text, paints the background, and draws. Dirty is
-       cleared at the end.
+       The window manager paints windows; there is no public draw call.
+       Each frame it asks every window for its rect and whether it needs
+       a repaint (dirty, highlighted, refresh override), then calls the
+       window's paint with the framebuffer clip set to the pixels that
+       need it. Dirty is cleared after that frame. A halted window
+       (HaltDrawing) is never painted and nothing paints over it.
 
        Canvas is a fixed shape buffer (FB_MAX_SHAPES, 256) allocated once
        in PSRAM. AddShape writes into shapes[count]. ClearShapes sets
@@ -179,8 +181,8 @@ WINDOW(7)
        growing.
 
        Layers are the z-order. SortWindowsByLayer() orders the vector.
-       The focused app's window is raised to layer 255 and marked
-       highlighted. The highlight is what gates the dashed focus border.
+       The focused app's window is raised with raise_to_front() (layer 254,
+       last among windows on that layer) and marked highlighted. The highlight is what gates the dashed focus border.
 
        Visibility is separate from registration. A window is SHOWN,
        HIDDEN (owner hid it) or SUSPENDED_BY_FULLSCREEN. Only
@@ -189,8 +191,9 @@ WINDOW(7)
        Fullscreen is a draw filter: toolbar hidden, old clamp and the
        window's old layer, position, size and border remembered, one window
        stretched. The other windows stay registered and are suspended, so
-       they are not drawn, updated or hit-tested. restore_from_fullscreen()
-       puts everything back and resumes only the suspended windows.
+       they are not drawn, updated or hit-tested. restore_from_fullscreen(win)
+       puts everything back and resumes only the suspended windows; it does
+       nothing unless win is the fullscreen window.
 
        The background is a system surface below layer 1. It is not in the
        window vector and is not hit-testable. set_background() sets it:
@@ -203,17 +206,21 @@ WINDOW(7)
 WINDOWMGR(7)
        WindowManager is a singleton. getInstance() returns it.
 
-       UpdateAll() is the compositor frame. It is called from the display
-       push task, not from the app. It:
+       UpdateAll() is the compositor frame. core1_createData binds itself
+       as the compositor task (bind_compositor_task) and is the only task
+       that paints. UpdateAll from any other task only asks for a frame.
+       One recursive mutex guards the window list, the fullscreen state,
+       the toolbar and window geometry; every public method takes it and
+       a frame holds it from start to end. A frame:
 
            samples the focus epoch
-           prunes null entries
+           optionally repositions, prunes null entries, sorts by layer
            applies a pending background config or theme
-           paints the exposed background rects
-           optionally repositions
-           draws each window (WinDraw); a window redraws if background
-           was painted under it or a lower window redrew over it
-           draws the toolbar
+           plans occlusion (wenv_compose): damage is the exposed
+           background plus the visible part of each window that must
+           repaint; opaque and halted windows cover what is below them
+           paints the background, then each window bottom to top, each
+           inside a clip mask of its damaged, uncovered pixels
            acks the focus epoch
 
        The epoch exists so set_focused_app() does not have to wait for
@@ -322,8 +329,8 @@ OPERATION STYLE
            focused app handles it in receive_event_input
            app's own task wakes, runs tick_app
            app sets dirty or ClearShapes/AddShape
-           display task calls UpdateAll
-           WinDraw paints what is dirty
+           compositor task (core1) calls UpdateAll
+           the window manager paints the damaged, visible pixels
 
        No app draws to the panel directly in the normal path. It dirties
        a window. The compositor paints.

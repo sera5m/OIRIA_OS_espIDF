@@ -7,6 +7,7 @@
 
 #include "hardware/drivers/abstraction_layers/al_scr.h" // SCREEN_W, SCREEN_H
 #include "hardware/drivers/lcd/fb/fb_core.h"            // fb_mark_rect_dirty
+#include "hardware/drivers/lcd/fb/fb_draw.h"            // fb_clip_get, fb_clip_next_run
 #include "hardware/drivers/lcd/fb/lcd_color.h"          // lcd_byteswap
 
 /* 16-byte alignment: what the S3 128-bit (PIE) loads want. */
@@ -212,17 +213,19 @@ static esp_err_t row_copy(uint16_t* d, const uint16_t* s, int n, tile_src_order_
     }
 }
 
-/* Intersect the tile's destination rect, the clip rect and the screen.
-   All exclusive right/bottom. Returns false if nothing is visible. */
+/* Intersect the tile's destination rect, the clip rect, the screen and the
+   framebuffer clip box (fb_clip_set). All exclusive right/bottom. Returns
+   false if nothing is visible. */
 static bool clip_blit(int targetX, int targetY, int tileW, int tileH,
                       int clipX, int clipY, int clipW, int clipH,
                       int* left, int* top, int* right, int* bottom)
 {
     if (tileW <= 0 || tileH <= 0 || clipW <= 0 || clipH <= 0) return false;
-    int l = imax(imax(targetX, clipX), 0);
-    int t = imax(imax(targetY, clipY), 0);
-    int r = imin(imin(targetX + tileW, clipX + clipW), SCREEN_W);
-    int b = imin(imin(targetY + tileH, clipY + clipH), SCREEN_H);
+    const fb_clip_t fc = fb_clip_get();
+    int l = imax(imax(imax(targetX, clipX), 0), fc.x0);
+    int t = imax(imax(imax(targetY, clipY), 0), fc.y0);
+    int r = imin(imin(imin(targetX + tileW, clipX + clipW), SCREEN_W), fc.x1 + 1);
+    int b = imin(imin(imin(targetY + tileH, clipY + clipH), SCREEN_H), fc.y1 + 1);
     if (l >= r || t >= b) return false;
     *left = l; *top = t; *right = r; *bottom = b;
     return true;
@@ -249,13 +252,24 @@ esp_err_t blit_tile_clipped(
         return ESP_OK;   // fully clipped: nothing drawn, nothing marked
     }
 
-    const int n = right - left;
-    const int src_x = left - targetX;
+    const bool masked = fb_clip_get().mask != nullptr;
     for (int y = top; y < bottom; ++y) {
-        uint16_t* d = framebuffer + (size_t)y * SCREEN_W + left;
-        const uint16_t* s = tileBuffer + (size_t)(y - targetY) * tileW + src_x;
-        esp_err_t err = row_copy(d, s, n, src_order);
-        if (err != ESP_OK) return err;
+        uint16_t* drow = framebuffer + (size_t)y * SCREEN_W;
+        // Tile row; tile column = screen x - targetX.
+        const uint16_t* srow = tileBuffer + (size_t)(y - targetY) * tileW;
+        if (!masked) {
+            esp_err_t err = row_copy(drow + left, srow + (left - targetX), right - left, src_order);
+            if (err != ESP_OK) return err;
+            continue;
+        }
+        // Clip mask: one copy per writable run.
+        int e = 0;
+        for (int s = fb_clip_next_run(y, left, right - 1, &e); s < right;
+             s = fb_clip_next_run(y, e + 1, right - 1, &e)) {
+            esp_err_t err = row_copy(drow + s, srow + (s - targetX), e - s + 1, src_order);
+            if (err != ESP_OK) return err;
+            if (e >= right - 1) break;
+        }
     }
     fb_mark_rect_dirty(left, top, right - 1, bottom - 1);
     return ESP_OK;
@@ -317,16 +331,25 @@ esp_err_t PsramBackgroundTile::blit_row_run(uint16_t* fb, int x0, int y0, int x1
     if (!fb) return ESP_ERR_INVALID_ARG;
     if (!row_run_valid()) return ESP_ERR_INVALID_STATE;
     const int TH = pbt_cfg.tileSize_y;
-    x0 = imax(x0, 0);
-    y0 = imax(y0, 0);
-    x1 = imin(x1, SCREEN_W - 1);
-    y1 = imin(y1, SCREEN_H - 1);
+    const fb_clip_t fc = fb_clip_get();
+    x0 = imax(imax(x0, 0), fc.x0);
+    y0 = imax(imax(y0, 0), fc.y0);
+    x1 = imin(imin(x1, SCREEN_W - 1), fc.x1);
+    y1 = imin(imin(y1, SCREEN_H - 1), fc.y1);
     if (x0 > x1 || y0 > y1) return ESP_OK;
 
-    const size_t bytes = (size_t)(x1 - x0 + 1) * sizeof(uint16_t);
     for (int y = y0; y <= y1; ++y) {
-        memcpy(fb + (size_t)y * SCREEN_W + x0,
-               row_run + (size_t)(y % TH) * SCREEN_W + x0, bytes);
+        uint16_t* drow = fb + (size_t)y * SCREEN_W;
+        const uint16_t* srow = row_run + (size_t)(y % TH) * SCREEN_W;
+        if (!fc.mask) {
+            memcpy(drow + x0, srow + x0, (size_t)(x1 - x0 + 1) * sizeof(uint16_t));
+            continue;
+        }
+        int e = 0;
+        for (int s = fb_clip_next_run(y, x0, x1, &e); s <= x1; s = fb_clip_next_run(y, e + 1, x1, &e)) {
+            memcpy(drow + s, srow + s, (size_t)(e - s + 1) * sizeof(uint16_t));
+            if (e >= x1) break;
+        }
     }
     fb_mark_rect_dirty(x0, y0, x1, y1);
     return ESP_OK;

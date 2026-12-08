@@ -66,3 +66,19 @@ Color contract (`fb_draw.h`): every color argument and every `fb_draw_bitmap()` 
 
 - Host test (`host_test/test_fb_host.c`, command in its header) with ASan/UBSan/alignment checks: alloc failure, idempotent alloc, no-sink behavior, run building and merging, async present / push service / token timeout, sink error retry, front acquire, rect and odd-width fills, dashed border bottom edge, exact rotated-text bounds at all four angles and that every drawn pixel is inside the marked runs, circle/triangle/n-gon bounds and coverage, clipping, bitmap contract in both byte orders, delete. All pass.
 - Not built with ESP-IDF. Not run on hardware.
+
+
+December 08, 2026, 14:40 CST
+
+Goal: a clip region in the draw layer, so the window compositor can paint each window only where it is visible and damaged.
+
+Changes:
+- `fb_clip_t { x0, y0, x1, y1, mask }` (`fb_draw.h`): a box (end exclusive) and an optional mask, 1 bit per pixel, `FB_CLIP_MASK_STRIDE` = (SCREEN_W + 7) / 8 bytes per row, bit (x & 7) of byte x >> 3. NULL mask means the whole box.
+- `fb_clip_set` / `fb_clip_reset` / `fb_clip_get` / `fb_clip_test`, `fb_clip_next_run(y, x, x1, &end)` (word scans with ctz), `fb_clip_mark_dirty`, and `fb_clip_for_each_rect` (row runs merged into rects with identical runs on consecutive rows; static buffers, re-entry is refused).
+- Every primitive honors the clip: spans and fills (`hspan`, `fill_box`), single pixels, `fb_clear` (fills only the clip), `fb_draw_bitmap` (copies per run), triangle (clip y range), text and ptext (per-pixel test, background blocks filled per run), and `icon_draw_1bit`. Dirty marks are clipped too, so nothing outside the clip is pushed.
+- `fb_rect` / `fb_rect_border`: border and fill are placed on the original rect, then clipped. Before, the rect was clamped to the screen first, so a rect hanging off screen got a border drawn along the screen edge.
+- The clip belongs to the drawing task. The window compositor sets it per layer and resets it after the frame.
+
+Why: the compositor needs pixel-exact visibility (8 px cells for the coverage map, exact edges from the mask) without each primitive knowing about windows.
+
+Verification: `host_test/test_fb_host.c` still passes. `os_code/core/window_env/host_test/test_compose_host.cpp` checks 400 random primitive draws and 200 rect splits against the mask (ASan/UBSan). Not built with ESP-IDF, not run on hardware.

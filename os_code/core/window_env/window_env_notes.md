@@ -135,3 +135,49 @@ Where the assets live:
 Why: the per-pixel loops paid loop overhead, index math and bounds checks for every pixel. Row `memcpy` moves whole rows; the row run removes the per-tile call overhead for a repeating background (one copy per screen row).
 
 Verification: host test `host_test/test_tile_blit_host.cpp` (22,500 random cases: negative/offscreen positions, both byte orders, odd 2-byte alignments, dirty coverage, row run) under ASan/UBSan/alignment sanitizers: 0 failures. `clang -fsyntax-only` with stub IDF headers: no new errors. Not built with ESP-IDF, not run on hardware.
+
+
+December 08, 2026, 14:40 CST
+
+Goal: window manager fixes. One owner for the window list, HaltDrawing that keeps the last pixels, occlusion without O(n^2) per frame, rotated tiled bodies at 90/270, `restore_from_fullscreen` taking the window explicitly, and the other WM bugs found on the way.
+
+Changes:
+- Locking (`MWenv.hpp/.cpp`): `WindowManager` owns a static recursive FreeRTOS mutex (`xSemaphoreCreateRecursiveMutexStatic`, no heap) behind the RAII `WindowManager::Lock`. Every public WM method takes it, and so do the `Window` setters that change geometry, layer or visibility (`set_position`, `set_size`, `set_layer`, `claim_os_layer`, `set_visibility`, `hide`, `show`). `UpdateAll()` holds it for the whole frame. Lock order: WM lock first, then `Window::text_mtx`. `SetText(string_view)`, `SetText(std::string)` and `AppendText` now take `text_mtx` like the other overloads, and the text pass holds it while it reads the content.
+- One drawing task: `bind_compositor_task()` (called at the start of `core1_createData`) records the task that composes frames. `UpdateAll()` called from any other task only sets atomic request flags (`request_frame(force)`) and returns; the compositor task draws on its next pass. Before this, apps calling `UpdateAll()` wrote the back buffer at the same time as core1.
+- Coverage compositor (`wenv_compose.hpp/.cpp`, new): per frame it builds an owner map in 8x8 cells (`top_`: topmost opaque or halted layer covering the whole cell), a pixel mask of halted cover (`frozen_`), and a damage mask (background damage plus the visible cells of every redrawing window). `layer_clip(L)` gives each layer damage, inside its rect, not covered by an opaque layer above, minus frozen pixels. Each layer is painted once with that mask set as the framebuffer clip. Cost is O(screen area / 8 + windows) per frame. Maps take about 27 KB, PSRAM first, internal RAM as fallback (`WenvComposeCfg`). Transparent windows (`WIN_OPT_TRANSPARENCY` / transparent pattern) never count as cover.
+- Framebuffer clip (`fb_draw.h/.c`, `fb_draw_ptext.cpp`, `icon_draw.cpp`, `PsramBackgroundTile.cpp`): every primitive honors the clip box and the 1 bit/pixel mask; see `fb_notes.md`.
+- HaltDrawing: a halted window counts as opaque cover over its rect, gets no pixels written (not by itself, not by the background, not by windows below), and its content is not redrawn. Its last pixels stay in the back buffer.
+- Window paint split: `WinDraw()` is gone. `begin_frame(force)` sets this frame's geometry (`currentPhysX/Y`, `frame_`) and returns the layer description; `paint()` draws top bar, border, text, canvas, widgets and highlight under the clip; `end_frame()` clears `dirty` only when the window redrew. Text, canvas and widgets now use this frame's position (they used the previous frame's).
+- Rotated tiles (`wenv_rotate.hpp/.cpp`, new): `prepare_bg_tile()` bakes the tile, swaps it, then rotates it (`wenv_rotate_tile`) for 90/180/270. `wenv_tile_grid_start()` anchors the grid so the tile cell that holds logical (0,0) lands where the rotation puts it. The body is pixel-exact against the rotated logical tiling. The tile is re-baked when pattern, color, rotation or `lcd_byteswap` change. `rotPointLocal` became `wenv_rot_point` with a default that logs and returns `ESP_ERR_INVALID_ARG`.
+- `restore_from_fullscreen(std::shared_ptr<Window> win)` returns `esp_err_t` (`ESP_ERR_INVALID_ARG` for null, `ESP_ERR_INVALID_STATE` if `win` is not the fullscreen window). Callers updated: `unregisterWindow`, `make_window_fullscreen`, `MS_browserapp.cpp`, `app_menu.cpp`. The old version restored whatever window was fullscreen, so one app could end another app's fullscreen.
+- Restacking: `set_layer` / `claim_os_layer` damage the window rect when the layer changes. `raise_to_front` moves the window to the end of the list (above other windows at layer 254) and damages its rect. Sorts are `std::stable_sort`. `rshell_appmanager.cpp` `set_focused_app` uses `raise_to_front`.
+- `make_window_fullscreen` swaps width and height for rotation 1/3.
+- `force` in `UpdateAll` applies to that frame only (it used to set `enable_refresh_override` on every window for good).
+- Highlight blink counter and position log state are per window (were function statics shared by all windows).
+- Configs: `WinDrawCfg` (top bar height, text offsets, margins, highlight thickness/dash/blink, tile size) and `WmFrameCfg` (frame interval 33 ms, yield every 4 windows) in `structs_window_env.h` with commented defaults.
+- `WenvRect` and its helpers moved to `wenv_rect.hpp/.cpp`; `wenv_background.hpp` includes it.
+- `WindowAndUpdateInterval::updateIfValid` marks the window dirty instead of calling `WinDraw` directly.
+- New files added to `main/CMakeLists.txt`. `readme.md` window / fullscreen / WINDOWMGR sections updated (raise_to_front uses 254, not 255).
+
+Why:
+- Mutex and not a command queue: the WM API is synchronous (bool returns, `is_registered`, the fullscreen state machine), it is called from many tasks, and calls nest (recursive mutex). A queue would make every caller async.
+- Coverage map and not pairwise rect tests: pairwise is O(n^2) per frame; the cell map is linear in screen area and window count, and 8 px matches `FB_DIRTY_BAND_PX`. Cells only partly covered stay visible, so it never hides pixels it should draw; the pixel mask handles the exact edges.
+- Rotate the tile at bake time and anchor the grid, rather than blit the unrotated tile on a screen grid: the second does not rotate the pattern with the window.
+
+Limits (not fixed):
+- A halted window that moves or resizes, or that gets exposed when a window above it moves away, shows stale pixels until it is resumed. There is no backing store per window.
+- Transparent windows above a halted window do not repaint over its frozen pixels.
+- `hit_element` returns a raw widget pointer that is used after the lock is released.
+- More than 255 drawable windows: the rest are not drawn (logged).
+- Apps that draw outside the WM frame must not rely on the clip; the compositor resets it after each frame.
+
+Not touched: toolbar dead code after `return` in `DrawToolBar`, toolbar magic numbers (32/24/28), `Toolbar::DrawToolBar` never called, the shadowing local `enable_refresh_override` in the `Window` constructor, the `ESP_LOGE` "colors" log in `generate_pattern`, `WenvBgDamage::touches` now unused. Old-API apps (Canvas, keyboard, health, settings) still use the removed `add_window` / `remove_window` and do not build, as before.
+
+Verification: host test `host_test/test_compose_host.cpp` (command in its header) under ASan/UBSan/alignment with g++ and clang:
+- clip: 400 primitive draws and 200 rect splits match the mask.
+- rotation: 240 tiled windows (4 rotations, 3 tile sizes) match the rotated logical tiling.
+- halt: 11067/11067 halted-window pixels kept under full damage; 48695/48695 uncovered background pixels repainted; resume matches the reference.
+- random stacks: 6000 frames identical to the painter's algorithm; mask pixels 80,176,568 vs 554,310,913 for full repaint (14.5%). With occlusion turned off it is 107,952,521, so occlusion removes about 26% on top of damage tracking.
+- random stacks with halted windows: 6000 frames identical to a model where a halted window keeps a snapshot of its pixels; 55,841,914 vs 566,386,016 (9.9%).
+- Mutation check: removing the frozen mask or letting the cover owner skip itself makes the test fail.
+`test_tile_blit_host.cpp` (22,500 cases) and `test_fb_host.c` still pass. `clang -fsyntax-only` with stub IDF headers: no errors on the changed files; `tusb_hid_example_main.cpp` has the same 16 stub errors as the previous commit. Not built with ESP-IDF, not run on hardware.

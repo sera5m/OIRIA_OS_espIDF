@@ -2,12 +2,14 @@
 // firmware build. Compares blit_tile_clipped(), blit_tile() and the row run
 // against a naive per-pixel reference over random rects, including negative
 // and partly offscreen positions, both framebuffer byte orders.
-// From the repo root:
-//   (one line) c++ -std=gnu++20 -O2 -g -Wall -Wextra -fsanitize=address,undefined,alignment
-//      -fno-sanitize-recover=all -Ihardware/drivers/lcd/fb/host_test/stubs -I.
-//      os_code/core/window_env/host_test/test_tile_blit_host.cpp
-//      os_code/core/window_env/PsramBackgroundTile.cpp hardware/drivers/lcd/fb/fb_core.c
-//      hardware/drivers/lcd/fb/lcd_color.c -o /tmp/tile_test && /tmp/tile_test
+// From the repo root (the blits read the framebuffer clip from fb_draw.c, so
+// the C files are compiled with cc first and linked in):
+//   S=hardware/drivers/lcd/fb/host_test/stubs
+//   F="-O2 -g -Wall -Wextra -fsanitize=address,undefined,alignment -fno-sanitize-recover=all -I$S -I."
+//   for f in fb_core fb_draw lcd_color; do cc -std=gnu11 $F -c hardware/drivers/lcd/fb/$f.c -o /tmp/tt_$f.o; done
+//   c++ -std=gnu++20 $F os_code/core/window_env/host_test/test_tile_blit_host.cpp
+//      os_code/core/window_env/PsramBackgroundTile.cpp /tmp/tt_fb_core.o /tmp/tt_fb_draw.o
+//      /tmp/tt_lcd_color.o -o /tmp/tile_test && /tmp/tile_test
 // Add -DTILE_BENCH to print a host-only timing comparison (not representative of the S3).
 #include "os_code/core/window_env/PsramBackgroundTile.hpp"
 #include "hardware/drivers/lcd/fb/lcd_color.h"
