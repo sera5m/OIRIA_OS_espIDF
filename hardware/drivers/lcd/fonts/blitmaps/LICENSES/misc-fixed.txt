@@ -1,0 +1,9 @@
+X11 misc-fixed 5x8 (5x8.bdf, xorg font/misc-misc)
+Source: https://gitlab.freedesktop.org/xorg/font/misc-misc
+
+The font's own COPYRIGHT property:
+
+    "Public domain font.  Share and enjoy."
+
+The 10x16 blitmap (bm_mono_10x16) is this font scaled 2x (nearest neighbor)
+by desktop/blitmap.sh --scale 2.

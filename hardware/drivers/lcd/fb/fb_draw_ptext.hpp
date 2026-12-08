@@ -1,7 +1,7 @@
 
 // fb_draw_ptext.hpp (was the st7789v2 C++ add-on header)
 // fb_draw_text for stdpsram::String. Same color contract and dirty marking
-// as fb_draw.h.
+// as fb_draw.h; returns what fb_draw_text_n returns (fb_text.h).
 #pragma once
 
 #include "hardware/drivers/lcd/fb/fb_draw.h"  // core C driver (now the generic fb drawing layer)
@@ -9,7 +9,7 @@
 
 #ifdef __cplusplus
 
-void fb_draw_ptext(
+esp_err_t fb_draw_ptext(
     uint8_t angle,
     int x, int y,
     const stdpsram::String& str,

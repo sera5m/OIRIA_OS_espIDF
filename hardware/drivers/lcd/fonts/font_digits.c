@@ -101,8 +101,14 @@ const uint8_t font_digits_8x8[] = {
 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00
 };
 
+/* ft_digits_8x8 is generated from this table (blitmaps/bm_digits_8x8.c,
+   via desktop/blitmap_legacy/extract_legacy_fonts.py and desktop/blitmap.sh).
+   The rows above are one byte per row, bit 7 = left column; the old
+   renderer read them as columns, so the digits came out transposed.
+   This file is the source data only and is not in the build. It was:
 const fontdata ft_digits_8x8 = {
     font_digits_8x8,
     {8, 8},
     false
 };
+*/

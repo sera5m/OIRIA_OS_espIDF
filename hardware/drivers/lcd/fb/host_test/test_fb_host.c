@@ -1,9 +1,10 @@
-// Host unit test for fb_core.c + fb_draw.c. Not part of the firmware build.
+// Host unit test for fb_core.c + fb_draw.c + fb_text.c. Not part of the firmware build.
 // From the repo root:
 //   (one line) cc -std=gnu11 -O1 -g -Wall -Wextra -fsanitize=address,undefined,alignment
 //      -fno-sanitize-recover=all -Ihardware/drivers/lcd/fb/host_test/stubs -I.
 //      hardware/drivers/lcd/fb/host_test/test_fb_host.c hardware/drivers/lcd/fb/fb_core.c
-//      hardware/drivers/lcd/fb/fb_draw.c hardware/drivers/lcd/fb/lcd_color.c -o /tmp/fb_test && /tmp/fb_test
+//      hardware/drivers/lcd/fb/fb_draw.c hardware/drivers/lcd/fb/fb_text.c
+//      hardware/drivers/lcd/fb/lcd_color.c hardware/drivers/lcd/blitmap/blitmap.c -o /tmp/fb_test && /tmp/fb_test
 // Exit code 0 when every check passes. The FreeRTOS/IDF headers are
 // single-threaded stubs (host_test/stubs), so this checks logic, not timing.
 #include "hardware/drivers/lcd/fb/fb_core.h"
@@ -74,7 +75,17 @@ static void reset_frame(void)
     g_n = 0;
 }
 
-static const uint8_t solid_font[95 * 6] = { [0 ... 95 * 6 - 1] = 0xFF };
+/* 95 solid 6x8 cells from ' ' (blitmap CELLS layout, 1 byte per row). */
+static const uint8_t solid_bits[95 * 8] = { [0 ... 95 * 8 - 1] = 0x3F };
+static const blitmap_range_t solid_ranges[] = { { 0x20, 95, 0 } };
+static const blitmap_font_t solid_bm = {
+    .version = BLITMAP_FORMAT_VERSION, .bpp = BLITMAP_BPP_1,
+    .flags = BLITMAP_FLAG_CELLS | BLITMAP_FLAG_FIXED,
+    .cell_w = 6, .cell_h = 8, .line_h = 8, .baseline = 7,
+    .glyph_count = 95, .range_count = 1, .fallback = BLITMAP_NO_GLYPH,
+    .bitmap_size = sizeof(solid_bits), .ranges = solid_ranges, .glyphs = NULL,
+    .bitmap = solid_bits, .name = "solid",
+};
 
 int main(void)
 {
@@ -84,7 +95,7 @@ int main(void)
     CHECK(framebuffer == NULL && framebuffer_front == NULL);
     CHECK(!fb_ready());
     fb_clear(0xFFFF); fb_rect(true, 1, 0, 0, 10, 10, 1, 2); fb_circle(5, 5, 3, plain, 1, 2);
-    fb_draw_text(0, 0, 0, "x", 1, 1, 0, false, 0, 0, (fontdata){solid_font, {6, 8}, false});
+    fb_draw_text(0, 0, 0, "x", 1, 1, 0, false, 0, 0, (fontdata){&solid_bm, false});
     CHECK(fb_present() == ESP_ERR_INVALID_STATE);
     host_fail_alloc_at = 0;
 
@@ -169,7 +180,7 @@ int main(void)
     CHECK(g_n == 2);                                      /* merging would waste > slack */
 
     /* --- rotated text: exact AABB, everything drawn is marked --- */
-    const fontdata fd = { solid_font, {6, 8}, false };
+    const fontdata fd = { &solid_bm, false };
     const uint8_t angles[4] = {0, 4, 8, 12};
     for (int i = 0; i < 4; i++) {
         reset_frame();
@@ -177,7 +188,7 @@ int main(void)
         int a, b, c, d, e, f, g, h;
         CHECK(pix_bbox(0, &a, &b, &c, &d));
         /* 2 glyphs drawn, but the AABB counts the '\n' cell too */
-        CHECK(fb_text_aabb(angles[i], 120, 140, 2, fd.fcs, 2, &e, &f, &g, &h));
+        CHECK(fb_text_rect_aabb(angles[i], 120, 140, 0, 0, 2 * 6, 8, 2, &e, &f, &g, &h));
         CHECK(a == e && b == f && c == g && d == h);
         fb_present_sync();
         CHECK(all_changed_covered(0));

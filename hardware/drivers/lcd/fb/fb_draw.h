@@ -107,28 +107,11 @@ void fb_ngon(int cx, int cy, int r, uint8_t sides,
 void fb_draw_bitmap(int dst_x, int dst_y, int w, int h, const uint16_t* bitmap);
 
 // --------------------- TEXT ---------------------
-void fb_draw_text(uint8_t angle, int x, int y, const char* str,
-                  uint16_t color, uint8_t size,
-                  uint8_t transparency, bool drawblocksforbackground,
-                  uint16_t blockBackground_color,
-                  uint16_t maxTLenBeforeAutoWrapToNextLine,
-                  fontdata fdat);
-
-/* Text geometry shared with fb_draw_ptext (C++). The glyph column advances
-   by (ax, ay) and the glyph row by (ux, uy). */
-typedef struct {
-    int ax, ay;
-    int ux, uy;
-} fb_text_axes_t;
-
-fb_text_axes_t fb_text_axes(uint8_t angle);
-
-/* Inclusive bounding box of `nchars` characters drawn by fb_draw_text with
-   these arguments. Returns false when there is nothing to draw. */
-bool fb_text_aabb(uint8_t angle, int x, int y, int nchars,
-                  fontcharsize fcs, uint8_t size,
-                  int* x0, int* y0, int* x1, int* y1);
+/* fb_draw_text, fb_draw_text_n, fb_draw_blitmap_image and the text
+   geometry helpers are declared in fb_text.h (included below). */
 
 #ifdef __cplusplus
 }
 #endif
+
+#include "fb_text.h"

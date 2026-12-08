@@ -50,6 +50,23 @@ typedef enum {
 } fb_text_angle_t;
 #define FB_TEXT_ANGLE_MASK 0x1F
 
+/* Physical order of the color stripes inside one panel pixel, left to right
+   in framebuffer x. Used by subpixel text (fb_text_cfg_t). */
+typedef enum {
+    FB_SUBPIXEL_RGB = 0,
+    FB_SUBPIXEL_BGR = 1,
+    FB_SUBPIXEL_ORDER_COUNT
+} fb_subpixel_order_t;
+
+/* How fb_text.c draws one glyph or image (a mode dispatch, picked per call
+   from the bpp, the subpixel flag and the angle). */
+typedef enum {
+    FB_GLYPH_MODE_MONO = 0,   /* 1 bpp: runs of set pixels become filled boxes */
+    FB_GLYPH_MODE_AA,         /* 2/4 bpp: each pixel blended by its coverage */
+    FB_GLYPH_MODE_SUBPIXEL,   /* 1 bpp subpixel data across the stripes (angle 0/180) */
+    FB_GLYPH_MODE_COUNT
+} fb_glyph_mode_t;
+
 #ifdef __cplusplus
 }
 #endif

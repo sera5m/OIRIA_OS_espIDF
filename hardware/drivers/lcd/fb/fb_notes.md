@@ -82,3 +82,37 @@ Changes:
 Why: the compositor needs pixel-exact visibility (8 px cells for the coverage map, exact edges from the mask) without each primitive knowing about windows.
 
 Verification: `host_test/test_fb_host.c` still passes. `os_code/core/window_env/host_test/test_compose_host.cpp` checks 400 random primitive draws and 200 rect splits against the mask (ASan/UBSan). Not built with ESP-IDF, not run on hardware.
+
+
+December 08, 2026, 16:30 CST
+
+Goal: text in its own file, drawing the new blitmap fonts (`hardware/drivers/lcd/blitmap/blitmap_notes.md`), with the code split so step 2 (formatting, inline icons) can grow without one big function.
+
+Changes:
+- `fb_text.c` / `fb_text.h` hold all text drawing; the TEXT section left `fb_draw.c`. `fb_draw.h` includes `fb_text.h` at the end, so existing includes keep working.
+- `fontdata` is now `{ const blitmap_font_t* bm; bool useExactColors; }`.
+- `fb_draw_text` returns `esp_err_t` (was void). Same parameters. `fb_draw_text_n` takes a length (used by `fb_draw_ptext`, which is now a wrapper). `fb_draw_blitmap_image` draws a `blitmap_image_t`.
+- `fb_text_width` (pixels, along the text direction), `fb_font_line_h`, `fb_font_cell_w` for layout code. `fb_text_rect_aabb` replaces `fb_text_aabb`.
+- Background blocks (`drawblocksforbackground`) are drawn now: each glyph's advance x line_h cell, in a pass before the glyphs. `transparency` and the wrap length are still accepted and ignored.
+- `structs_fb_text.h`: `fb_text_cfg_t { subpixel_order, fast_row_max_w }`, set with `fb_text_set_cfg`.
+- `fb_draw_internal.h`: `fb_internal_fill_row` / `fb_internal_fill_box`, the clipped fills from `fb_draw.c` that `fb_text.c` uses. Not for other callers.
+
+How the text code is organized (for the step 2 split of `fb_draw_text`):
+
+| Layer | Where | What it does |
+|---|---|---|
+| Format | `blitmap/blitmap.h`, `blitmap.c` | structs, checks, codepoint lookup, glyph/image views, UTF-8 decode. No drawing. |
+| Public text API | `fb/fb_text.h` | `fb_draw_text`, `fb_draw_text_n`, `fb_draw_blitmap_image`, measuring, config |
+| Geometry | `fb_text.c`: `fb_text_axes`, `fb_text_rect_aabb`, `unit_box` | text space to screen space for the 4 angles and size |
+| Mode choice | `pick_mode` | MONO / AA / SUBPIXEL from bpp, flags and angle |
+| Glyph walk | `glyph_iter_t`, `glyph_next` | UTF-8 to glyph views and pen positions; control chars and fallback |
+| Per-glyph draw | `draw_view`, then `draw_mono_fast`, `draw_mono_runs`, `draw_aa`, `draw_subpixel` | one glyph, clipped, into the back buffer |
+| Passes | `draw_background_cells`, `draw_glyphs` | the two passes over a string |
+| Entry | `fb_draw_text_n` | argument checks, context, passes, one dirty mark for the union box |
+| Fills | `fb_draw_internal.h` | clipped row/box fills shared with `fb_draw.c` |
+
+Step 2 plan: a layout layer above `glyph_next` (wrap, alignment, line breaks, color spans, inline icons as a glyph source that yields `blitmap_view_t`s from images) that hands positioned views to `draw_view`. `fb_draw_text` stays as the simple single-line call on top of it.
+
+Why: the old renderer read three font formats with one loop and got two of them wrong (see bugs_squashed.md), and only did ASCII.
+
+Verification: `blitmap/host_test/test_blitmap_host.c` (see blitmap_notes.md) and `host_test/test_fb_host.c` pass under ASan/UBSan with the byte swap on and off; compose and tile tests still pass. Not built with ESP-IDF, not run on hardware.

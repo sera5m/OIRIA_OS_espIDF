@@ -1,0 +1,528 @@
+// Host test for the blitmap format and the text renderer (fb_text.c).
+// Not part of the firmware build. From the repo root:
+//   S=hardware/drivers/lcd/fb/host_test/stubs
+//   F="-O1 -g -Wall -Wextra -fsanitize=address,undefined,alignment -fno-sanitize-recover=all -I$S -I."
+//   cc -std=gnu11 $F hardware/drivers/lcd/blitmap/host_test/test_blitmap_host.c
+//      hardware/drivers/lcd/blitmap/blitmap.c hardware/drivers/lcd/fb/fb_core.c
+//      hardware/drivers/lcd/fb/fb_draw.c hardware/drivers/lcd/fb/fb_text.c
+//      hardware/drivers/lcd/fb/lcd_color.c hardware/drivers/lcd/fonts/blitmaps/bm_*.c
+//      hardware/drivers/lcd/blitmap/host_test/data/*.c -o /tmp/blitmap_test && /tmp/blitmap_test
+// Run from the repo root (it reads the golden samples by relative path).
+//
+// What it checks:
+//   - every font passes blitmap_font_check;
+//   - each font's sample string, drawn by fb_draw_text at angle 0 size 1,
+//     equals the golden .ppm that desktop/blitmap.sh rendered from its own
+//     unpacked glyphs (fonts/blitmaps/preview/*_sample.ppm);
+//   - the same string at all 4 angles, sizes 1-3 and partly off screen equals
+//     the golden transformed by this file (subpixel fonts: both stripe orders);
+//   - with a random clip box and mask, output = expected AND clip, nothing
+//     outside the clip is written;
+//   - every changed pixel is inside the dirty runs (fb_present_sync sink);
+//   - background blocks; blitmap images at 1/2/4 bpp against their source
+//     PBM/PGM; the UTF-8 decoder; lookup and fallback.
+#include "hardware/drivers/lcd/fb/fb_core.h"
+#include "hardware/drivers/lcd/fb/fb_draw.h"
+#include "hardware/drivers/lcd/blitmap/blitmap.h"
+#include "hardware/drivers/lcd/fonts/blitmaps/bm_avr_classic_6x8.h"
+#include "hardware/drivers/lcd/fonts/blitmaps/bm_avr_classic_8x16.h"
+#include "hardware/drivers/lcd/fonts/blitmaps/bm_digits_8x8.h"
+#include "hardware/drivers/lcd/fonts/blitmaps/bm_mono_10x16.h"
+#include "hardware/drivers/lcd/fonts/blitmaps/bm_dejavu_mono_12.h"
+#include "hardware/drivers/lcd/fonts/blitmaps/bm_dejavu_mono_16.h"
+#include "hardware/drivers/lcd/fonts/blitmaps/bm_ter_8x16.h"
+#include "hardware/drivers/lcd/fonts/blitmaps/bm_micro_sp_5x9.h"
+#include "hardware/drivers/lcd/blitmap/host_test/data/bm_test_dejavu_aa_12.h"
+#include "hardware/drivers/lcd/blitmap/host_test/data/bmi_test_arrow.h"
+#include "hardware/drivers/lcd/blitmap/host_test/data/bmi_test_ramp4.h"
+#include "hardware/drivers/lcd/blitmap/host_test/data/bmi_test_ramp2.h"
+
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+int host_log_errors = 0;
+int host_fail_alloc_at = 0;
+int host_alloc_calls = 0;
+static int failures = 0;
+static long checks = 0;
+
+#define CHECK(c) do { checks++; if (!(c)) { failures++; printf("FAIL %s:%d: %s\n", __FILE__, __LINE__, #c); } } while (0)
+
+#define PREVIEW_DIR "hardware/drivers/lcd/fonts/blitmaps/preview/"
+#define DATA_DIR    "hardware/drivers/lcd/blitmap/host_test/data/"
+#define MAX_TEXT 256
+#define WHITE 0xFFFFu
+#define R5 0xF800u
+#define G6 0x07E0u
+#define B5 0x001Fu
+
+typedef struct {
+    const fontdata* fd;
+    const char* golden;   /* file name in PREVIEW_DIR or DATA_DIR */
+    const char* dir;
+} font_case_t;
+
+static const font_case_t k_fonts[] = {
+    { &ft_AVR_classic_6x8,   "bm_avr_classic_6x8_sample.ppm",   PREVIEW_DIR },
+    { &ft_avr_classic_8x16,  "bm_avr_classic_8x16_sample.ppm",  PREVIEW_DIR },
+    { &ft_digits_8x8,        "bm_digits_8x8_sample.ppm",        PREVIEW_DIR },
+    { &ft_mono_10x16,        "bm_mono_10x16_sample.ppm",        PREVIEW_DIR },
+    { &ft_dejavu_mono_12,    "bm_dejavu_mono_12_sample.ppm",    PREVIEW_DIR },
+    { &ft_dejavu_mono_16,    "bm_dejavu_mono_16_sample.ppm",    PREVIEW_DIR },
+    { &ft_ter_8x16,          "bm_ter_8x16_sample.ppm",          PREVIEW_DIR },
+    { &ft_micro_sp_5x9,      "bm_micro_sp_5x9_sample.ppm",      PREVIEW_DIR },
+    { &ft_test_dejavu_aa_12, "bm_test_dejavu_aa_12_sample.ppm", DATA_DIR "preview/" },
+};
+#define FONT_CASES ((int)(sizeof(k_fonts) / sizeof(k_fonts[0])))
+
+// ---------------------------------------------------------------------------
+// Golden sample (.ppm written by blitmap.sh)
+// ---------------------------------------------------------------------------
+
+typedef struct {
+    int w, h;          /* pixels */
+    int ox, oy;        /* pen origin inside the image */
+    uint8_t* rgb;      /* w*h*3 */
+    char text[MAX_TEXT];
+} golden_t;
+
+static int hexval(char c)
+{
+    return (c >= '0' && c <= '9') ? c - '0' : (c >= 'a' && c <= 'f') ? c - 'a' + 10 : -1;
+}
+
+static void parse_comment(golden_t* g, const char* line)
+{
+    const char* key = "# blitmap-sample-hex ";
+    if (strncmp(line, key, strlen(key)) == 0) {
+        const char* p = line + strlen(key);
+        size_t n = 0;
+        while (hexval(p[0]) >= 0 && hexval(p[1]) >= 0 && n + 1 < MAX_TEXT) {
+            g->text[n++] = (char)(hexval(p[0]) * 16 + hexval(p[1]));
+            p += 2;
+        }
+        g->text[n] = 0;
+    }
+    sscanf(line, "# blitmap-origin %d %d", &g->ox, &g->oy);
+}
+
+static int golden_load(golden_t* g, const char* dir, const char* name)
+{
+    char path[512];
+    snprintf(path, sizeof(path), "%s%s", dir, name);
+    FILE* f = fopen(path, "rb");
+    if (!f) { printf("cannot open %s\n", path); return 0; }
+    memset(g, 0, sizeof(*g));
+    char line[1024];
+    int got = 0, maxv = 0;
+    if (!fgets(line, sizeof(line), f) || strncmp(line, "P6", 2) != 0) { fclose(f); return 0; }
+    while (got < 2 && fgets(line, sizeof(line), f)) {
+        if (line[0] == '#') { parse_comment(g, line); continue; }
+        if (got == 0 && sscanf(line, "%d %d", &g->w, &g->h) == 2) { got = 1; continue; }
+        if (got == 1 && sscanf(line, "%d", &maxv) == 1) got = 2;
+    }
+    size_t n = (size_t)g->w * g->h * 3;
+    g->rgb = malloc(n ? n : 1);
+    int ok = got == 2 && maxv == 255 && fread(g->rgb, 1, n, f) == n;
+    fclose(f);
+    return ok;
+}
+
+// ---------------------------------------------------------------------------
+// Expected screen from the golden
+// ---------------------------------------------------------------------------
+
+static uint16_t expected[SCREEN_W * SCREEN_H];
+
+static void exp_clear(void) { memset(expected, 0, sizeof(expected)); }
+
+static void exp_or(int x, int y, uint16_t m)
+{
+    if (x >= 0 && x < SCREEN_W && y >= 0 && y < SCREEN_H) expected[y * SCREEN_W + x] |= m;
+}
+
+static void exp_set(int x, int y, uint16_t c)
+{
+    if (x >= 0 && x < SCREEN_W && y >= 0 && y < SCREEN_H) expected[y * SCREEN_W + x] = c;
+}
+
+/* Coverage of golden pixel -> host color drawn white over black. */
+static uint16_t gray_to_color(int gray, int bpp)
+{
+    const unsigned levels = (1u << bpp) - 1u;
+    const unsigned v = (unsigned)((gray * (int)levels + 127) / 255);
+    const unsigned r = (31u * v + levels / 2) / levels, gg = (63u * v + levels / 2) / levels;
+    return (uint16_t)((r << 11) | (gg << 5) | r);
+}
+
+/* One text-space unit (font pixel) at (g, r) relative to the pen, as
+   whole pixels: size x size block along the axes. */
+static void exp_unit_px(int x0, int y0, uint8_t angle, int size, int g, int r, uint16_t c)
+{
+    const fb_text_axes_t a = fb_text_axes(angle);
+    for (int s = 0; s < size; ++s)
+        for (int t = 0; t < size; ++t) {
+            const int gg = g * size + s, uu = r * size + t;
+            exp_set(x0 + gg * a.ax + uu * a.ux, y0 + gg * a.ay + uu * a.uy, c);
+        }
+}
+
+static int fdiv(int a, int b) { int q = a / b; if ((a % b) && ((a < 0) != (b < 0))) q--; return q; }
+static int fmod3(int a) { int m = a % 3; return m < 0 ? m + 3 : m; }
+
+/* One subpixel unit u (relative to the pen) on row r, angle 0/180. */
+static void exp_unit_sp(int x0, int y0, uint8_t angle, int size, int u, int r, fb_subpixel_order_t order)
+{
+    static const uint16_t stripes[2][3] = { { R5, G6, B5 }, { B5, G6, R5 } };
+    const fb_text_axes_t a = fb_text_axes(angle);
+    const int dir = a.ax > 0 ? 1 : -1;
+    for (int k = 0; k < size; ++k)
+        for (int t = 0; t < size; ++t) {
+            const int s = 3 * x0 + (dir > 0 ? 0 : 2) + dir * (u * size + k);
+            exp_or(fdiv(s, 3), y0 + a.uy * (r * size + t), stripes[order][fmod3(s)]);
+        }
+}
+
+static bool is_subpixel(const fontdata* fd) { return (fd->bm->flags & BLITMAP_FLAG_SUBPIXEL) != 0; }
+
+/* Expected screen for the golden drawn at origin (x0, y0). */
+static void exp_from_golden(const golden_t* g, const fontdata* fd, int x0, int y0,
+                            uint8_t angle, int size, fb_subpixel_order_t order)
+{
+    exp_clear();
+    const bool sp = is_subpixel(fd);
+    const bool along = fb_text_axes(angle).ax != 0;
+    for (int y = 0; y < g->h; ++y)
+        for (int x = 0; x < g->w; ++x) {
+            const uint8_t* p = &g->rgb[((size_t)y * g->w + x) * 3];
+            if (!sp) {
+                if (p[0]) exp_unit_px(x0, y0, angle, size, x - g->ox, y - g->oy, gray_to_color(p[0], fd->bm->bpp));
+                continue;
+            }
+            for (int c = 0; c < 3; ++c) {
+                if (!p[c]) continue;
+                const int u = 3 * (x - g->ox) + c;   /* subpixel unit from the pen */
+                if (along) exp_unit_sp(x0, y0, angle, size, u, y - g->oy, order);
+                else       exp_unit_px(x0, y0, angle, size, u, y - g->oy, WHITE);
+            }
+        }
+}
+
+// ---------------------------------------------------------------------------
+// Framebuffer helpers
+// ---------------------------------------------------------------------------
+
+static fb_run_t g_runs[FB_MAX_RUNS];
+static uint16_t g_n = 0;
+
+static esp_err_t cap_sink(const uint16_t* front, const fb_run_t* runs, uint16_t n)
+{
+    (void)front;
+    memcpy(g_runs, runs, n * sizeof(fb_run_t));
+    g_n = n;
+    return ESP_OK;
+}
+
+static int covered(int x, int y)
+{
+    for (int i = 0; i < g_n; i++)
+        if (x >= g_runs[i].x0 && x <= g_runs[i].x1 && y >= g_runs[i].y0 && y <= g_runs[i].y1) return 1;
+    return 0;
+}
+
+static void fb_reset(void)
+{
+    memset(framebuffer, 0, SCREEN_W * SCREEN_H * 2);
+    fb_present_sync();
+    g_n = 0;
+}
+
+static uint16_t px_host(int x, int y) { return lcd_color(framebuffer[y * SCREEN_W + x]); }
+
+/* Count of pixels where framebuffer != expected. Prints the first. */
+static int diff_count(const char* what)
+{
+    int n = 0;
+    for (int y = 0; y < SCREEN_H; ++y)
+        for (int x = 0; x < SCREEN_W; ++x)
+            if (px_host(x, y) != expected[y * SCREEN_W + x]) {
+                if (n == 0) printf("  %s: first diff at (%d,%d): got %04x want %04x\n",
+                                   what, x, y, px_host(x, y), expected[y * SCREEN_W + x]);
+                n++;
+            }
+    return n;
+}
+
+/* Every pixel that is not 0 must be inside the dirty runs. */
+static int dirty_ok(void)
+{
+    fb_present_sync();
+    for (int y = 0; y < SCREEN_H; ++y)
+        for (int x = 0; x < SCREEN_W; ++x)
+            if (framebuffer[y * SCREEN_W + x] && !covered(x, y)) return 0;
+    return 1;
+}
+
+static uint32_t rng = 12345u;
+static uint32_t rnd(void) { rng = rng * 1664525u + 1013904223u; return rng >> 8; }
+
+// ---------------------------------------------------------------------------
+// Tests
+// ---------------------------------------------------------------------------
+
+static void test_golden_angle0(const font_case_t* fc, const golden_t* g)
+{
+    CHECK(blitmap_font_check(fc->fd->bm) == ESP_OK);
+    fb_reset();
+    const int x0 = 4 + g->ox, y0 = 10 + g->oy;
+    CHECK(fb_draw_text(0, x0, y0, g->text, WHITE, 1, 0, false, 0, 0, *fc->fd) == ESP_OK);
+    exp_from_golden(g, fc->fd, x0, y0, 0, 1, FB_SUBPIXEL_RGB);
+    CHECK(diff_count(fc->fd->bm->name) == 0);
+    CHECK(dirty_ok());
+}
+
+static void one_transform(const font_case_t* fc, const golden_t* g, uint8_t angle, int size,
+                          int x0, int y0, fb_subpixel_order_t order)
+{
+    fb_reset();
+    CHECK(fb_draw_text(angle, x0, y0, g->text, WHITE, (uint8_t)size, 0, false, 0, 0, *fc->fd) == ESP_OK);
+    exp_from_golden(g, fc->fd, x0, y0, angle, size, order);
+    char what[96];
+    snprintf(what, sizeof(what), "%s angle %d size %d at (%d,%d) order %d",
+             fc->fd->bm->name, angle, size, x0, y0, order);
+    CHECK(diff_count(what) == 0);
+    CHECK(dirty_ok());
+}
+
+static void test_transforms(const font_case_t* fc, const golden_t* g)
+{
+    static const uint8_t angles[4] = { 0, 4, 8, 12 };
+    const int orders = is_subpixel(fc->fd) ? 2 : 1;
+    for (int o = 0; o < orders; ++o) {
+        fb_text_cfg_t cfg = FB_TEXT_CFG_DEFAULT;
+        cfg.subpixel_order = (fb_subpixel_order_t)o;
+        CHECK(fb_text_set_cfg(&cfg) == ESP_OK);
+        for (int ai = 0; ai < 4; ++ai)
+            for (int size = 1; size <= 3; ++size) {
+                one_transform(fc, g, angles[ai], size, 120, 140, (fb_subpixel_order_t)o);
+                /* random origins, often partly off screen */
+                for (int k = 0; k < 3; ++k)
+                    one_transform(fc, g, angles[ai], size, (int)(rnd() % 300) - 30,
+                                  (int)(rnd() % 340) - 30, (fb_subpixel_order_t)o);
+            }
+    }
+    const fb_text_cfg_t def = FB_TEXT_CFG_DEFAULT;
+    CHECK(fb_text_set_cfg(&def) == ESP_OK);
+}
+
+static uint8_t clip_mask[SCREEN_H * FB_CLIP_MASK_STRIDE];
+
+static void random_clip(fb_clip_t* c)
+{
+    for (size_t i = 0; i < sizeof(clip_mask); ++i) clip_mask[i] = (uint8_t)rnd();
+    c->x0 = (int16_t)(rnd() % 120); c->x1 = (int16_t)(c->x0 + rnd() % 160);
+    c->y0 = (int16_t)(rnd() % 140); c->y1 = (int16_t)(c->y0 + rnd() % 180);
+    if (c->x1 >= SCREEN_W) c->x1 = SCREEN_W - 1;
+    if (c->y1 >= SCREEN_H) c->y1 = SCREEN_H - 1;
+    c->mask = (rnd() & 1) ? clip_mask : NULL;
+}
+
+static bool in_clip(const fb_clip_t* c, int x, int y)
+{
+    if (x < c->x0 || x > c->x1 || y < c->y0 || y > c->y1) return false;
+    return !c->mask || ((c->mask[y * FB_CLIP_MASK_STRIDE + (x >> 3)] >> (x & 7)) & 1);
+}
+
+static void test_clip(const font_case_t* fc, const golden_t* g)
+{
+    static const uint8_t angles[4] = { 0, 4, 8, 12 };
+    for (int k = 0; k < 8; ++k) {
+        fb_clip_t c;
+        random_clip(&c);
+        const uint8_t angle = angles[k % 4];
+        const int size = 1 + (int)(k / 4);
+        const int x0 = (int)(rnd() % 200) + 10, y0 = (int)(rnd() % 240) + 10;
+        fb_reset();
+        CHECK(fb_clip_set(&c) == ESP_OK);
+        fb_draw_text(angle, x0, y0, g->text, WHITE, (uint8_t)size, 0, false, 0, 0, *fc->fd);
+        fb_clip_reset();
+        exp_from_golden(g, fc->fd, x0, y0, angle, size, FB_SUBPIXEL_RGB);
+        for (int y = 0; y < SCREEN_H; ++y)
+            for (int x = 0; x < SCREEN_W; ++x)
+                if (!in_clip(&c, x, y)) expected[y * SCREEN_W + x] = 0;
+        CHECK(diff_count("clip") == 0);
+        CHECK(dirty_ok());
+    }
+}
+
+/* Background blocks: inside the run box every pixel is ink or the block
+   color (angle 0, size 1). */
+static void test_blocks(const font_case_t* fc, const golden_t* g)
+{
+    const uint16_t bg = 0x1234;
+    fb_reset();
+    const int x0 = 4 + g->ox, y0 = 20;
+    CHECK(fb_draw_text(0, x0, y0, g->text, WHITE, 1, 0, true, bg, 0, *fc->fd) == ESP_OK);
+    exp_from_golden(g, fc->fd, x0, y0, 0, 1, FB_SUBPIXEL_RGB);
+    const int w = fb_text_width(*fc->fd, 0, g->text, strlen(g->text));
+    const int h = fb_font_line_h(*fc->fd);
+    int bad = 0;
+    for (int y = y0; y < y0 + h; ++y)
+        for (int x = x0; x < x0 + w && x < SCREEN_W; ++x) {
+            const uint16_t e = expected[y * SCREEN_W + x], got = px_host(x, y);
+            if (e == 0 && got != bg) bad++;
+            /* 1 bpp ink replaces the block color. Subpixel ink replaces it
+               channel by channel and AA ink blends with it, so those
+               pixels are not compared here. */
+            if (e != 0 && fc->fd->bm->bpp == 1 && !is_subpixel(fc->fd) && got != e) bad++;
+        }
+    CHECK(bad == 0);
+    CHECK(dirty_ok());
+}
+
+static void test_fonts(void)
+{
+    for (int i = 0; i < FONT_CASES; ++i) {
+        golden_t g;
+        CHECK(golden_load(&g, k_fonts[i].dir, k_fonts[i].golden));
+        if (!g.rgb) continue;
+        test_golden_angle0(&k_fonts[i], &g);
+        test_transforms(&k_fonts[i], &g);
+        test_clip(&k_fonts[i], &g);
+        test_blocks(&k_fonts[i], &g);
+        printf("font %-20s sample \"%s\" (%dx%d px): checked\n", k_fonts[i].fd->bm->name, g.text, g.w, g.h);
+        free(g.rgb);
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Images
+// ---------------------------------------------------------------------------
+
+/* Plain PBM (P1) or PGM (P2): values 0..255 coverage (PBM 1 -> 255). */
+static int pnm_load(const char* path, int* w, int* h, int** px)
+{
+    FILE* f = fopen(path, "r");
+    if (!f) return 0;
+    char magic[3] = { 0 };
+    int maxv = 1, ok = fscanf(f, "%2s", magic) == 1;
+    int c;
+    while ((c = fgetc(f)) != EOF && (c == ' ' || c == '\n' || c == '#'))
+        if (c == '#') while ((c = fgetc(f)) != EOF && c != '\n') {}
+    ungetc(c, f);
+    ok = ok && fscanf(f, "%d %d", w, h) == 2;
+    if (ok && strcmp(magic, "P2") == 0) ok = fscanf(f, "%d", &maxv) == 1;
+    *px = malloc(sizeof(int) * (size_t)(*w) * (*h));
+    for (int i = 0; ok && i < (*w) * (*h); ++i) {
+        int v = 0;
+        ok = fscanf(f, "%d", &v) == 1;
+        (*px)[i] = strcmp(magic, "P1") == 0 ? (v ? 255 : 0) : v * 255 / maxv;
+    }
+    fclose(f);
+    return ok;
+}
+
+static void test_image(const blitmap_image_t* img, const char* src)
+{
+    int w = 0, h = 0, *px = NULL;
+    CHECK(pnm_load(src, &w, &h, &px));
+    CHECK(blitmap_image_check(img) == ESP_OK && img->w == w && img->h == h);
+    static const uint8_t angles[4] = { 0, 4, 8, 12 };
+    for (int ai = 0; ai < 4; ++ai)
+        for (int size = 1; size <= 3; ++size) {
+            const int x0 = 100, y0 = 120;
+            fb_reset();
+            CHECK(fb_draw_blitmap_image(x0, y0, img, WHITE, (uint8_t)size, angles[ai]) == ESP_OK);
+            exp_clear();
+            for (int y = 0; y < h; ++y)
+                for (int x = 0; x < w; ++x)
+                    if (px[y * w + x] && gray_to_color(px[y * w + x], img->bpp))
+                        exp_unit_px(x0, y0, angles[ai], size, x, y, gray_to_color(px[y * w + x], img->bpp));
+            CHECK(diff_count(img->name) == 0);
+            CHECK(dirty_ok());
+        }
+    free(px);
+}
+
+// ---------------------------------------------------------------------------
+// Format pieces
+// ---------------------------------------------------------------------------
+
+static void test_utf8(void)
+{
+    struct { const char* s; size_t n; uint32_t cp[4]; int count; } cases[] = {
+        { "A", 1, { 'A' }, 1 },
+        { "\xC3\xA4", 2, { 0xE4 }, 1 },                       /* a umlaut */
+        { "\xE2\x94\x8C", 3, { 0x250C }, 1 },                 /* box corner */
+        { "\xF0\x9F\x98\x80", 4, { 0x1F600 }, 1 },
+        { "\xC0\xAF", 2, { 0xFFFD, 0xFFFD }, 2 },             /* overlong */
+        { "\xED\xA0\x80", 3, { 0xFFFD, 0xFFFD, 0xFFFD }, 3 }, /* surrogate */
+        { "\xE2\x94", 2, { 0xFFFD, 0xFFFD }, 2 },             /* truncated */
+        { "\x80" "B", 2, { 0xFFFD, 'B' }, 2 },                /* stray continuation */
+    };
+    for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); ++i) {
+        const char* p = cases[i].s;
+        const char* end = p + cases[i].n;
+        int k = 0;
+        while (p < end && k < 4) {
+            const uint32_t cp = blitmap_utf8_next(&p, end);
+            CHECK(cp == cases[i].cp[k]);
+            k++;
+        }
+        CHECK(k == cases[i].count && p == end);
+    }
+}
+
+static void test_lookup(void)
+{
+    uint16_t gi = 0;
+    CHECK(blitmap_glyph_find(&bm_ter_8x16, 'A', &gi) == ESP_OK && gi == 'A' - 0x20);
+    CHECK(blitmap_glyph_find(&bm_ter_8x16, 0x250C, &gi) == ESP_OK);
+    CHECK(blitmap_glyph_find(&bm_ter_8x16, 0x4E00, &gi) == ESP_ERR_NOT_FOUND);
+    CHECK(blitmap_glyph_find(&bm_digits_8x8, 'A', &gi) == ESP_ERR_NOT_FOUND);
+    /* every codepoint of every range resolves to its own glyph */
+    const blitmap_font_t* f = &bm_mono_10x16;
+    for (uint16_t r = 0; r < f->range_count; ++r)
+        for (uint32_t k = 0; k < f->ranges[r].count; ++k)
+            CHECK(blitmap_glyph_find(f, f->ranges[r].first + k, &gi) == ESP_OK && gi == f->ranges[r].glyph + k);
+    /* missing codepoint: fallback '?' is drawn (same pixels as "?") */
+    fb_reset();
+    fb_draw_text(0, 10, 10, "\xE4\xB8\x80", WHITE, 1, 0, false, 0, 0, ft_ter_8x16);   /* U+4E00 */
+    static uint16_t a[SCREEN_W * SCREEN_H];
+    memcpy(a, framebuffer, sizeof(a));
+    fb_reset();
+    fb_draw_text(0, 10, 10, "?", WHITE, 1, 0, false, 0, 0, ft_ter_8x16);
+    CHECK(memcmp(a, framebuffer, sizeof(a)) == 0);
+    /* no fallback: missing and control characters only advance */
+    CHECK(fb_text_width(ft_digits_8x8, 0, "1A\n2", 4) == 4 * 8);
+    CHECK(fb_text_width(ft_micro_sp_5x9, 0, "abc", 3) == 5);    /* 15 subpixels */
+    CHECK(fb_text_width(ft_micro_sp_5x9, 4, "abc", 3) == 15);
+    /* bad arguments */
+    CHECK(fb_draw_text(0, 0, 0, NULL, WHITE, 1, 0, false, 0, 0, ft_ter_8x16) == ESP_ERR_INVALID_ARG);
+    CHECK(fb_draw_text(0, 0, 0, "x", WHITE, 0, 0, false, 0, 0, ft_ter_8x16) == ESP_ERR_INVALID_ARG);
+    blitmap_font_t bad = bm_ter_8x16;
+    bad.version = 99;
+    CHECK(fb_draw_text(0, 0, 0, "x", WHITE, 1, 0, false, 0, 0, (fontdata){ &bad, false }) == ESP_ERR_INVALID_VERSION);
+    bad = bm_ter_8x16;
+    bad.bitmap_size -= 1;
+    CHECK(blitmap_font_check(&bad) == ESP_ERR_INVALID_SIZE);
+}
+
+int main(void)
+{
+    CHECK(framebuffer_alloc() == ESP_OK);
+    fb_set_sink(cap_sink);
+    const bool swaps[2] = { true, false };
+    for (int s = 0; s < 2; ++s) {
+        lcd_set_byteswap(swaps[s]);
+        test_fonts();
+        test_image(&bmi_test_arrow, DATA_DIR "test_arrow.pbm");
+        test_image(&bmi_test_ramp4, DATA_DIR "test_ramp.pgm");
+        test_image(&bmi_test_ramp2, DATA_DIR "test_ramp.pgm");
+    }
+    test_utf8();
+    test_lookup();
+    printf("%ld checks, %s (%d failures)\n", checks, failures ? "FAILED" : "all passed", failures);
+    return failures ? 1 : 0;
+}

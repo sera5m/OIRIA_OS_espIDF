@@ -1,28 +1,15 @@
 #pragma once
 #include <stdint.h>
 #include "hardware/drivers/lcd/fonts/font_basic_types.h"
+#include "os_code/core/window_env/ui/enums_ui_font.h"
 
 #ifdef __cplusplus
 extern "C" {
 #endif
 
-// Size request. 8 maps to 6x8, 16 maps to 8x16.
-// DIGITS is the chunky watch-face set (0-9 and colon).
-typedef enum {
-    UI_FONT_8      = 8,
-    UI_FONT_16     = 16,
-    UI_FONT_DIGITS = 100
-} ui_font_size_t;
-
-// Named fonts. The size enum is the common path; this is for when
-// an app wants a specific face.
-typedef enum {
-    UI_FACE_AVR6,
-    UI_FACE_AVR16,
-    UI_FACE_DIGITS
-} ui_font_face_t;
-
+/* Size request -> font. Unknown sizes below 12 give 6x8, 12 and up 8x16. */
 fontdata ui_font(ui_font_size_t size);
+/* Named face -> font. Out of range logs an error and gives 6x8. */
 fontdata ui_font_face(ui_font_face_t face);
 
 #ifdef __cplusplus

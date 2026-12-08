@@ -4,6 +4,7 @@
  * and marks the bounding box of every shape dirty. See fb_notes.md.
  */
 #include "fb_draw.h"
+#include "fb_draw_internal.h"
 
 #include <string.h>
 #include <stdlib.h>
@@ -234,6 +235,16 @@ static void fill_box(int x0, int y0, int x1, int y1, uint16_t c)
     if (y0 < s_clip.y0) y0 = s_clip.y0;
     if (y1 > s_clip.y1) y1 = s_clip.y1;
     for (int y = y0; y <= y1; ++y) hspan(x0, x1, y, c);
+}
+
+void fb_internal_fill_row(uint16_t* dst, int width, uint16_t fb_color)
+{
+    fill_row32(dst, width, fb_color);
+}
+
+void fb_internal_fill_box(int x0, int y0, int x1, int y1, uint16_t fb_color)
+{
+    fill_box(x0, y0, x1, y1, fb_color);
 }
 
 static inline void put_px(int x, int y, uint16_t c)
@@ -572,127 +583,4 @@ void fb_ngon(int cx, int cy, int r, uint8_t sides,
     mark_clipped(bx0, by0, bx1, by1);
 }
 
-// ===================================================================
-// TEXT
-// ===================================================================
-
-fb_text_axes_t fb_text_axes(uint8_t angle)
-{
-    fb_text_axes_t a;
-    switch ((fb_text_angle_t)(angle & FB_TEXT_ANGLE_MASK)) {
-        case FB_TEXT_ANGLE_0:   a.ax = 1;  a.ay = 0;  a.ux = 0;  a.uy = 1;  break;
-        case FB_TEXT_ANGLE_90:  a.ax = 0;  a.ay = 1;  a.ux = -1; a.uy = 0;  break;
-        case FB_TEXT_ANGLE_180: a.ax = -1; a.ay = 0;  a.ux = 0;  a.uy = -1; break;
-        case FB_TEXT_ANGLE_270: a.ax = 0;  a.ay = -1; a.ux = 1;  a.uy = 0;  break;
-        default:                a.ax = 1;  a.ay = 0;  a.ux = 0;  a.uy = 1;  break;  /* any other value draws unrotated */
-    }
-    return a;
-}
-
-bool fb_text_aabb(uint8_t angle, int x, int y, int nchars,
-                  fontcharsize fcs, uint8_t size,
-                  int* x0, int* y0, int* x1, int* y1)
-{
-    if (nchars <= 0 || size == 0 || fcs.x == 0 || fcs.y == 0) return false;
-    const int run_w = nchars * fcs.x * size;   /* along the text direction */
-    const int run_h = fcs.y * size;            /* along the glyph rows */
-    const fb_text_axes_t a = fb_text_axes(angle);
-    /* Pixel = (x, y) + g*(ax, ay) + u*(ux, uy), g in [0, run_w), u in [0, run_h).
-       Each axis vector is a unit vector on one screen axis, so the box is
-       the two ranges added. */
-    const int gx0 = a.ax < 0 ? -(run_w - 1) : 0, gx1 = a.ax > 0 ? run_w - 1 : 0;
-    const int gy0 = a.ay < 0 ? -(run_w - 1) : 0, gy1 = a.ay > 0 ? run_w - 1 : 0;
-    const int ux0 = a.ux < 0 ? -(run_h - 1) : 0, ux1 = a.ux > 0 ? run_h - 1 : 0;
-    const int uy0 = a.uy < 0 ? -(run_h - 1) : 0, uy1 = a.uy > 0 ? run_h - 1 : 0;
-    *x0 = x + gx0 + ux0;
-    *x1 = x + gx1 + ux1;
-    *y0 = y + gy0 + uy0;
-    *y1 = y + gy1 + uy1;
-    return true;
-}
-
-void fb_draw_text(uint8_t angle, int x, int y, const char* str,
-                  uint16_t color, uint8_t size,
-                  uint8_t transparency, bool drawblocksforbackground,
-                  uint16_t blockBackground_color,
-                  uint16_t maxTLenBeforeAutoWrapToNextLine,
-                  fontdata fdat)
-{
-    color = lcd_color(color);
-    blockBackground_color = lcd_color(blockBackground_color);
-    (void)transparency; (void)drawblocksforbackground; (void)blockBackground_color;
-    (void)maxTLenBeforeAutoWrapToNextLine;
-    
-    if (!str || !framebuffer || !fdat.fontRef) return;
-
-    const fb_text_axes_t axes = fb_text_axes(angle);
-    const int ax = axes.ax, ay = axes.ay, ux = axes.ux, uy = axes.uy;
-
-    int cursor = 0;
-
-    while (*str) {
-        char c = *str++;
-        if (c < ' ' || c > '~') {
-            cursor++;
-            continue;
-        }
-
-        const uint8_t* glyph = &fdat.fontRef[(c - ' ') * fdat.fcs.x];
-
-        for (int col = 0; col < fdat.fcs.x; col++) {
-            uint8_t bits = glyph[col];
-            int row = 0;
-
-            while (row < fdat.fcs.y) {
-                if (!(bits & (1 << row))) {
-                    row++;
-                    continue;
-                }
-
-                int start = row;
-                while (row < fdat.fcs.y && (bits & (1 << row)))
-                    row++;
-
-                int span_len = (row - start) * size;
-
-                int gx = (cursor * fdat.fcs.x + col) * size;
-                int gy = start * size;
-
-                int px = x + gx * ax + gy * ux;
-                int py = y + gx * ay + gy * uy;
-
-                for (int s = 0; s < span_len; s++) {
-                    for (int t = 0; t < size; t++) {
-                        int sx = px + s * ux + t * ax;
-                        int sy = py + s * uy + t * ay;
-
-                        if (clip_test(sx, sy)) {
-                            framebuffer[sy * SCREEN_W + sx] = color;
-                        }
-                    }
-                }
-            }
-        }
-        cursor++;
-    }
-// Approximate full extent of the string we just drew. WARNING EXPEREMENTALw
-    /* (was commented out; now live, through fb_text_aabb(), which computes
-       the same boxes as the block below for every angle)
-   int nchars = 0;
-    for (const char* p = str; *p; ++p) nchars++;
-    int run_w = nchars * fdat.fcs.x * size;
-    int run_h = fdat.fcs.y * size;
-    int x0, y0, x1, y1;
-    // inline the same AABB logic (or call a C version)
-    switch (angle & 0x1F) {
-        case 4:  x0 = x - run_h; y0 = y;         x1 = x;         y1 = y + run_w; break;
-        case 8:  x0 = x - run_w; y0 = y - run_h; x1 = x;         y1 = y;         break;
-        case 12: x0 = x;         y0 = y - run_w; x1 = x + run_h; y1 = y;         break;
-        default: x0 = x;         y0 = y;         x1 = x + run_w; y1 = y + run_h; break;
-    }
-    mark_rows_dirty(y0 - 1, y1 + 1); */
-    int x0, y0, x1, y1;
-    if (fb_text_aabb(angle, x, y, cursor, fdat.fcs, size, &x0, &y0, &x1, &y1))
-        mark_clipped(x0, y0, x1, y1);
-//
-}
+/* Text (fb_draw_text, fb_text_axes, ...) is in fb_text.c. */

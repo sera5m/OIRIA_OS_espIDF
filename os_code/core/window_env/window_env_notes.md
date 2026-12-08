@@ -181,3 +181,17 @@ Verification: host test `host_test/test_compose_host.cpp` (command in its header
 - random stacks with halted windows: 6000 frames identical to a model where a halted window keeps a snapshot of its pixels; 55,841,914 vs 566,386,016 (9.9%).
 - Mutation check: removing the frozen mask or letting the cover owner skip itself makes the test fail.
 `test_tile_blit_host.cpp` (22,500 cases) and `test_fb_host.c` still pass. `clang -fsyntax-only` with stub IDF headers: no errors on the changed files; `tusb_hid_example_main.cpp` has the same 16 stub errors as the previous commit. Not built with ESP-IDF, not run on hardware.
+
+
+December 08, 2026, 16:30 CST
+
+Goal: the window environment on the blitmap fonts, measuring text by the font instead of by character count.
+
+Changes:
+- `ui/enums_ui_font.h` (new): `ui_font_size_t` (moved from `ui_font.h`) and `ui_font_face_t` with the 8 fonts (AVR 6x8 and 8x16, digits, mono 10x16, DejaVu Sans Mono 12 and 16, Terminus 8x16, subpixel micro). `ui_font_face()` reads a table with a `_Static_assert`; an unknown face logs and returns the 6x8 font.
+- `ui_font(UI_FONT_16)` still gives the AVR 8x16 font, which now draws correctly (the old renderer read it with the wrong stride). The size cutoff 12 is now `UI_FONT_LARGE_FROM`. The local `ft_8x16` handle in `ui_font.c` was replaced by `ft_avr_classic_8x16` from the generated font.
+- `MWenv.cpp` `paint_text` and `ui_widgets.cpp` use `fb_font_line_h()` for line height and `fb_text_width()` for run width, so wrap and layout are right for variable-width fonts. Before, widths were `strlen * cell width`.
+
+Why: the new fonts are not all 6 px wide, and some are variable width.
+
+Verification: syntax check of the changed files with stub IDF headers has the same errors as before the change (all from missing IDF headers in the stubs). Not built with ESP-IDF.

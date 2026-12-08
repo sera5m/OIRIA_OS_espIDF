@@ -47,7 +47,7 @@ void ui_button(int x, int y, int w, int h,
     if (text) {
         fontdata f = ui_font(size);
         int tx = x + s.pad;
-        int ty = y + (h - (int)f.fcs.y) / 2;
+        int ty = y + (h - fb_font_line_h(f)) / 2;
         if (ty < y) ty = y;
         fb_draw_text(0, tx, ty, text,
                      s.fg, 1,

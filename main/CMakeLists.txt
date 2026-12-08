@@ -49,6 +49,7 @@ idf_component_register(
         "../hardware/drivers/abstraction_layers/al_scr.c"
         "../hardware/drivers/lcd/fb/fb_core.c"
         "../hardware/drivers/lcd/fb/fb_draw.c"
+        "../hardware/drivers/lcd/fb/fb_text.c"
         "../hardware/drivers/lcd/lcd_spi_io/lcd_spi_io.c"
         "../hardware/drivers/lcd/st7789v2/st7789v2.c"
         # SSD1351 panel driver: ported to the fb/lcd_spi_io structure, not
@@ -67,8 +68,21 @@ idf_component_register(
         "../os_code/core/window_env/icons/icon_draw.cpp"
         "../hardware/drivers/lcd/fb/fb_draw_ptext.cpp"
         "../hardware/drivers/lcd/crt_rca_mono/crt_rm.c"
-        "../hardware/drivers/lcd/fonts/font_avr_classics.c"
-        "../hardware/drivers/lcd/fonts/font_digits.c"
+        # font_avr_classics.c and font_digits.c are the source tables of the
+        # blitmap fonts below (desktop/blitmap_legacy/extract_legacy_fonts.py);
+        # nothing reads them at run time.
+        # "../hardware/drivers/lcd/fonts/font_avr_classics.c"
+        # "../hardware/drivers/lcd/fonts/font_digits.c"
+        # blitmap format and fonts (hardware/drivers/lcd/fonts/blitmaps/make_fonts.sh)
+        "../hardware/drivers/lcd/blitmap/blitmap.c"
+        "../hardware/drivers/lcd/fonts/blitmaps/bm_avr_classic_6x8.c"
+        "../hardware/drivers/lcd/fonts/blitmaps/bm_avr_classic_8x16.c"
+        "../hardware/drivers/lcd/fonts/blitmaps/bm_digits_8x8.c"
+        "../hardware/drivers/lcd/fonts/blitmaps/bm_mono_10x16.c"
+        "../hardware/drivers/lcd/fonts/blitmaps/bm_dejavu_mono_12.c"
+        "../hardware/drivers/lcd/fonts/blitmaps/bm_dejavu_mono_16.c"
+        "../hardware/drivers/lcd/fonts/blitmaps/bm_ter_8x16.c"
+        "../hardware/drivers/lcd/fonts/blitmaps/bm_micro_sp_5x9.c"
         "../hardware/drivers/encoders/ky040_driver.cpp"
         "../hardware/drivers/generic/button_driver.cpp"
         "../os_code/middle_layer/input/input_handler.cpp"

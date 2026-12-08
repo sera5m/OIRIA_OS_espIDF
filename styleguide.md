@@ -100,7 +100,8 @@ subfolder explanation and library:
 - `lcd/st7789v2`: ST7789V2 panel driver (init, windows, send), the main display
 - `lcd/ssd1351`: SSD1351 panel driver with the same structure as st7789v2; not in the build
 - `lcd/crt_rca_mono`: black-and-white NTSC composite video out, using DMA and a resistor network
-- `lcd/fonts`: bitmap fonts (AVR classics, digits, basic types, microfont)
+- `lcd/fonts`: font handles (`fontdata`); `lcd/fonts/blitmaps` holds the generated fonts, their sources and `LICENSES/`
+- `lcd/blitmap`: the blitmap format (packed fonts and 1-bit images) and its host test
 - `lora`: SX1262 driver with config, send/receive, RSSI/SNR, and a test
 - `mag`: IST8310 magnetometer detect and read; its header says the read may still be a stub
 - `nfc`: PN532 read/write for Mifare Classic and Ultralight, no DESFire
@@ -157,7 +158,7 @@ subfolder explanation and library:
 - `.github/workflows`: a push hook that posts change summaries to Discord
 
 **Desktop tools**
-- `desktop`: host-side tools, including `orp_pack.py`
+- `desktop`: host-side tools, including `orp_pack.py` and `blitmap.sh` (fonts and 1-bit images to blitmap C data)
 - `desktop/msvg`: `svg_to_msvg.py`, which converts simple SVG rectangles to msvg CBOR
 - `desktop/toplethos_ide`: a **leftover** GTK4 IDE; its own README says don't treat it as the real one
 - `scripts`: `gen_hw_regtable.py`

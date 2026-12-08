@@ -652,8 +652,8 @@ void Window::show() {
 // ---------------------------------------------------------------------------
 // Helper: screen AABB of a text run for a given fb_draw_text angle
 //   origin (ox,oy) = the (x,y) you pass to fb_draw_text
-//   run_w  = strlen * glyph_w * size     (advance direction extent)
-//   run_h  = glyph_h * size              (glyph-row direction extent)
+//   run_w  = fb_text_width(...) * size   (advance direction extent; was strlen * glyph_w * size)
+//   run_h  = line height * size           (glyph-row direction extent)
 // ---------------------------------------------------------------------------
 static inline void text_run_aabb(
     uint8_t angle, int ox, int oy, int run_w, int run_h,
@@ -823,8 +823,9 @@ void Window::paint_text() {
     Tstate.highlight_bg = 0;
 
     const int text_rot_flag = (rot & 3) * 4;   // 0,4,8,12
-    const int glyph_w = w_font_info.fcs.x;     // 6
-    const int glyph_h = w_font_info.fcs.y;     // 8
+    // Line height from the font (6x8 -> 8). Widths are measured per run with
+    // fb_text_width, so variable-width fonts wrap where their glyphs end.
+    const int glyph_h = fb_font_line_h(w_font_info);
     const int line_gap = win_draw_cfg_default.text_line_gap;
 
     // Physical window rect (already rotation-aware via get_physical_bounds /
@@ -861,7 +862,9 @@ void Window::paint_text() {
             if (Tstate.size > line_max_size)
                 line_max_size = Tstate.size;
 
-            const int run_px = (int)ref->length * glyph_w * Tstate.size; // advance dir
+            const int run_px = fb_text_width(w_font_info, (uint8_t)text_rot_flag,
+                                             content.c_str() + ref->offset, ref->length)
+                               * Tstate.size;                            // advance dir
             const int run_py = glyph_h * Tstate.size;                    // glyph-row dir
 
             // Soft-wrap in logical space
