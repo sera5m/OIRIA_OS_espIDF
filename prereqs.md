@@ -44,7 +44,7 @@ These block multiple systems. They come from the style guide’s layer direction
 **Complete when:** An app creates a window, draws into it, receives input only for its visible area, and a second app can do the same without knowing the panel.
 
 **Hard prerequisites:**
-- Implemented `fb_circle` / `fb_triangle` / `fb_ngon` (or equivalent non-stub path) in `lcDriver.c`.
+- Implemented `fb_circle` / `fb_triangle` / `fb_ngon` (or equivalent non-stub path) in `hardware/drivers/lcd/fb/fb_draw.c`. (Done December 2026: midpoint circle, scanline triangle, n-gon fan; filled and outline.)
 - Window clipping integrated so widgets cannot draw outside their window bounds.
 - Hit-testing cache (visible-bounds, element hit, invalidation on layer/move/resize).
 - Input path that delivers events only to the focused window (and hot-focus zones consume their events).

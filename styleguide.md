@@ -87,7 +87,7 @@ subfolder explanation and library:
 - `device_info/wiki_ulp`: a written guide to the sss/ULP shared-state API
 
 **Drivers** (`hardware/drivers/`)
-- `abstraction_layers`: the `ScreenDriver` function table, so different panels share one draw API
+- `abstraction_layers`: the `ScreenDriver` table (`al_scr`): picks the panel and plugs its send function into the framebuffer layer
 - `accel`: BMA400 driver plus a background motion service for steps, tilt, and g-force
 - `devices_i2c`: the shared I2C bus handle and helper transactions
 - `encoders`: KY-040 rotary encoder driver and its boot check
@@ -95,8 +95,10 @@ subfolder explanation and library:
 - `generic/buzzermotor`: **empty**, both files are 0 bytes
 - `heartMonitor`: MAX30102 heart rate and SpO2, plus metrics, live sessions, and profiles
 - `image`: one loader for BMP, TGA, JPEG, PNG, GIF, and others
-- `lcd/st7789v2`: the main display driver, with color swap, shapes, and C++ add-ons
-- `lcd/ssd1351`: SSD1351 driver, written to follow the same pattern as the ST7789 one
+- `lcd/fb`: the generic framebuffer layer: back/front buffers, dirty tracking, present/push handoff, drawing primitives, color order, text, shape lists. No panel code
+- `lcd/lcd_spi_io`: SPI transport for DC-pin panels: polled commands, pixel data streamed through internal DMA staging buffers
+- `lcd/st7789v2`: ST7789V2 panel driver (init, windows, send), the main display
+- `lcd/ssd1351`: SSD1351 panel driver with the same structure as st7789v2; not in the build
 - `lcd/crt_rca_mono`: black-and-white NTSC composite video out, using DMA and a resistor network
 - `lcd/fonts`: bitmap fonts (AVR classics, digits, basic types, microfont)
 - `lora`: SX1262 driver with config, send/receive, RSSI/SNR, and a test

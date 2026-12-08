@@ -60,7 +60,7 @@ Changes:
 - New `wenv_background.hpp/.cpp`:
   - `WenvBackground` renderer. `apply()` does all setup work: tile bake (generated in host order, then byte-swapped once with `lcd_swap_buffer()`), field grid, parabola-to-Bezier conversion. `draw_rect()` is integer only.
   - Field: the screen is split into zones (16x16 by default, 16..64 px, powers of two). `build_field()` evaluates the field (float `expf`/`sinf`/`cosf`) only at zone corners, normalizes to Q12 and stores it in a 16x19 grid (608 bytes). Per pixel, `field_band_row()` interpolates bilinearly in integer, stepping across each zone with one add. The corners are shared by neighboring zones, so the field is continuous and there are no seams. Band = (z * bands) >> 12. A pixel is a contour pixel when its band differs from the pixel to the right or below (one pixel of margin is evaluated). Other pixels are Bayer-dithered between the lo and hi roles, with a density per band.
-  - `WenvBgDamage`: exposed rects from any task (spinlock), active for `WENV_FB_BUFFER_AGE` (2) frames because lcDriver double-buffers and swaps after every frame. More than 8 new rects in a frame become one full repaint.
+  - `WenvBgDamage`: exposed rects from any task (spinlock), active for `WENV_FB_BUFFER_AGE` (2) frames because the ST7789V2 driver of that time double-buffered and swapped after every frame (removed December 08, 2026; see below). More than 8 new rects in a frame become one full repaint.
   - `WenvRect` helpers including `wenv_rect_subtract()` (old minus new, up to 4 rects) and `wenv_bg_palette()`.
 - New `wenv_bg_presets.hpp/.cpp`: `wenv_bg_preset_solid()` (the default), `wenv_bg_preset_topography()` (three blobs + 0.5 sin x cos y, dithered bands, contours, one rotated parabola and two arcs), `wenv_bg_preset_contours()`. None is enabled. To try one: `WindowManager::getInstance().set_background(wenv_bg_preset_topography());`. To go back: `set_background(wenv_bg_preset_solid())`.
 - `MWenv.hpp/.cpp` (`WindowManager`):
@@ -73,7 +73,7 @@ Changes:
   - New `Window::screen_rect()`.
   - Removed `BackgroundSurface`, `draw_background()`, `bg_pending_cfg_`, `bg_pending_`.
   - `RepositionAllWindows()` switch got a `default`.
-- `hardware/drivers/lcd/st7789v2/lcDriver.c/.h`: new `fb_mark_rows_dirty(y0, y1)`, a public form of the static `mark_rows_dirty()`. The background writes `framebuffer` directly; without this the delta refresh would not send those rows. The old background relied on `fb_clear()` marking every row.
+- The ST7789V2 driver (then one file; this part is now `hardware/drivers/lcd/fb/fb_core.c/.h`): new `fb_mark_rows_dirty(y0, y1)`, a public form of the static `mark_rows_dirty()`. The background writes `framebuffer` directly; without this the delta refresh would not send those rows. The old background relied on `fb_clear()` marking every row.
 - `main/CMakeLists.txt`: added `wenv_background.cpp`, `wenv_bg_presets.cpp`.
 - `README.md` here, root `readme.md` and `styleguide.md` updated.
 
@@ -81,7 +81,7 @@ Why: a background redrawn in full on every window change costs a full-screen pas
 
 Verification level:
 - Host test (not in the repo build; in `/workspace/oiria-bg-hostcheck` on the machine that made this change) of `wenv_background.cpp` + `PsramBackgroundTile.cpp` + `gfx_raster_i16.c` with a host framebuffer: default is black; for solid, topography, contours, tiled + arc, and 32x64 zones with 32 bands, painting the screen as random disjoint rects, and as 300 random overlapping rects (some partly off screen), gives the same framebuffer as one full repaint; dirty rows match each rect; the topography preset uses only palette colors; a theme change changes colors and moves no pixel; a palette override stays inside its rect and uses only its colors; validation rejects bad zones, bands, counts, parabola, transparent tile, mode and role; `wenv_rect_subtract()` checked pixel by pixel on 20000 random pairs; damage aging, overflow, covered frames and off-screen rects.
-- `clang++ -fsyntax-only` with stub ESP-IDF headers on every file that includes `MWenv.hpp`, `structs_window_env.h`, `ui_style.h` or `lcDriver.h`: the error count per file is the same as on main (all from the stubs or pre-existing).
+- `clang++ -fsyntax-only` with stub ESP-IDF headers on every file that includes `MWenv.hpp`, `structs_window_env.h`, `ui_style.h` or the ST7789V2 driver header: the error count per file is the same as on main (all from the stubs or pre-existing).
 - Not built with ESP-IDF. Not run on the device. The per-pixel cost on the S3 was not measured.
 
 Not done, follow-ups:
@@ -93,3 +93,25 @@ Not done, follow-ups:
 - Internal RAM: `WenvBackground` is about 2 KB (field grid 608 B, two band rows 482 B, a config copy), `WenvBgDamage` about 0.2 KB, plus two `BackgroundCfg` copies of about 0.7 KB (the request and the compositor's static copy). All live in the `WindowManager` singleton or as statics, not in PSRAM. Sizes measured on the host (64-bit), the S3 is slightly smaller.
 - Window tiles (`Window::WinDraw()` non-solid fills) still are not byte-swapped, and `Window::bgTile` rows are not marked for the delta refresh. Not changed here.
 - Pre-existing breakage left alone: `Canvas.cpp` (`m_zone_n`, `kMaxZones`, `m_zones`), and the old Window API in `keyboard.cpp`, `MS_healthapp.cpp`, `MS_settings.cpp`.
+
+December 08, 2026, 02:50 CST
+
+Goal: follow the display driver rewrite (generic framebuffer layer in `hardware/drivers/lcd/fb`, panel driver `st7789v2`). See `hardware/drivers/lcd/fb/fb_notes.md`.
+
+Changes:
+- `WenvBgDamage`: each damage rect is painted in one frame. `WENV_FB_BUFFER_AGE`, the per-rect ages and `ACTIVE_MAX` are gone; `full_age_` is now a bool `full_`. `begin_frame()` moves pending rects in; `end_frame()` drops them. Full damage still survives a covered frame.
+- `WenvBackground::draw_rect()` marks the rect dirty (`fb_mark_rect_dirty`), not whole rows.
+- `core2_push()`: waits in `screen_push_service()` with a timeout (`fb_cfg_default.present_wait_ms`) and feeds the WDT on every pass. It no longer waits on a task notification forever, and does not take `g_display_mutex`.
+- `g_display_mutex` removed (definition, `MWenv.hpp` extern, creation in `bootloader_final_app`). The framebuffer layer owns the front buffer through its push token.
+- `UpdateAll()` no longer notifies `core2TaskHandle`. `core1_createData` calls `screen_present()` after `UpdateAll()`.
+- `fb_draw_text` calls with shifted arguments fixed (window title in `WinDraw`, `draw_toolbar_text()`, two toolbar text calls in `DrawToolBar`): x was passed as `angle`, y as x and the width as y.
+- `Window::setupBackgroundTile()`: the tile is converted with `lcd_swap_buffer()` after `generate_pattern()` (host order in, framebuffer order out). The tiled window body is marked dirty after `blit_tile_clipped()`.
+- `icons/icon_draw.cpp`: `icon_draw_1bit()` converts the color with `lcd_color()` and marks its box dirty.
+- `ui/ui_widget.cpp`: `fill_circle()` calls `fb_circle()` (the old span loop was O(r^2) and skipped the top and bottom rows).
+- Includes moved from `st7789v2/lcDriver.h` / `lcdriverAddon.hpp` / `t_shapes.h` / `lcd_color.h` to `fb/fb_draw.h`, `fb/fb_draw_ptext.hpp`, `fb/t_shapes.h`, `fb/lcd_color.h`.
+- `bootloader_final_app.snippet.cpp` updated the same way (it is not compiled).
+
+Why: the old driver swapped two buffers, so every pixel drawn in one frame was missing from the other buffer, and the background had to paint each rect twice. The new layer copies dirty rects into a front buffer that mirrors the panel, so the drawing buffer always holds the full last frame.
+
+Verification: host test of the framebuffer layer (`hardware/drivers/lcd/fb/host_test`). `clang -fsyntax-only` with stub IDF headers on `MWenv.cpp` and the other changed files: no new errors compared with the previous commit. Not built with ESP-IDF, not run on hardware.
+
