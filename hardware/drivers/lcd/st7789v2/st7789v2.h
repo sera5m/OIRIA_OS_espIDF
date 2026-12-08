@@ -28,6 +28,13 @@ extern "C" {
 esp_err_t st7789v2_configure(const st7789v2_cfg_t* cfg);
 const st7789v2_cfg_t* st7789v2_get_cfg(void);
 
+/* Overclock flag (al_scr's screen_set_config() calls this). Allowed: the
+   device opens at cfg.spi_overclock_hz instead of cfg.spi_clock_hz. If
+   already attached, the clock changes now; fails with ESP_ERR_INVALID_STATE
+   while a send is in progress. The panel init is not redone. */
+esp_err_t st7789v2_set_allow_overclock(bool allow);
+bool      st7789v2_get_allow_overclock(void);
+
 /* GPIO, SPI bus (if not already up), device, DMA staging. Idempotent. */
 esp_err_t st7789v2_attach(void);
 esp_err_t st7789v2_detach(void);

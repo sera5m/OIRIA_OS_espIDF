@@ -1,5 +1,14 @@
 # al_scr notes
 
+December 08, 2026, 12:51 CST
+
+## Screen properties (overclock)
+
+- New generic `ScreenConfig { bool allow_overclock; }`, default `screen_cfg_default` (false). Generic on purpose: a panel with no SPI clock leaves `set_config` NULL (CRT does).
+- `ScreenDriver` gains an optional `set_config(const ScreenConfig*)`. The onboard driver maps it to `st7789v2_set_allow_overclock()`.
+- `screen_set_config(cfg)` stores it (NULL = defaults) and applies it to the active driver, or to the onboard driver if no screen is selected yet (the SPI boot stage attaches the panel early). `screen_set_driver()` applies the stored properties after `select()`. Until the first `screen_set_config()`, nothing is pushed, so a panel configured directly with `st7789v2_configure()` keeps its own value.
+- Usage: `screen_set_config(&(ScreenConfig){ .allow_overclock = true });` before or after `screen_set_driver()`.
+
 December 08, 2026, 03:00 CST
 
 Goal: `al_scr` picks the panel and connects it to the generic framebuffer layer.

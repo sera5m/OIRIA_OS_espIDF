@@ -11,7 +11,33 @@
 
 static const char* TAG = "al_scr";
 
+const ScreenConfig screen_cfg_default = {
+    .allow_overclock = false,   /* default: in-spec SPI clock */
+};
+
 static const ScreenDriver *active_driver = NULL;
+static ScreenConfig        s_config;
+static bool                s_config_set = false;
+
+static const ScreenConfig* config(void)
+{
+    return s_config_set ? &s_config : &screen_cfg_default;
+}
+
+/* Only push the properties once someone set them, so a panel configured
+   directly (st7789v2_configure) keeps its own value until then. */
+static esp_err_t apply_config(const ScreenDriver* driver)
+{
+    if (!s_config_set || !driver || !driver->set_config) return ESP_OK;
+    esp_err_t err = driver->set_config(config());
+    if (err != ESP_OK) ESP_LOGE(TAG, "config %s: %s", driver->name, esp_err_to_name(err));
+    return err;
+}
+
+static esp_err_t st7789v2_apply_screen_config(const ScreenConfig* config)
+{
+    return st7789v2_set_allow_overclock(config->allow_overclock);
+}
 
 /* CRT matches host order, and scans the whole front buffer per present. */
 static esp_err_t crt_select(void)
@@ -40,6 +66,7 @@ const ScreenDriver onboard_screen_driver = {
     .select = st7789v2_select,
     .init   = st7789v2_init,
     .send   = st7789v2_send_runs,
+    .set_config = st7789v2_apply_screen_config,
 };
 
 const ScreenDriver external_screen_driver = {
@@ -60,11 +87,35 @@ esp_err_t screen_set_driver(const ScreenDriver *driver)
         ESP_LOGE(TAG, "select %s: %s", driver->name, esp_err_to_name(err));
         return err;
     }
+    err = apply_config(driver);
+    if (err != ESP_OK) return err;
     active_driver = driver;
     /* The framebuffer was drawn for the previous byte order (or the
        previous panel); resend all of it to the new one. */
     fb_mark_all_dirty();
     return fb_set_sink(driver->send);
+}
+
+esp_err_t screen_set_config(const ScreenConfig* cfg)
+{
+    if (cfg) {
+        s_config = *cfg;
+        s_config_set = true;
+    } else {
+        /* Back to the defaults, and push them so a panel that was
+           overclocked returns to its in-spec clock. */
+        s_config = screen_cfg_default;
+        s_config_set = true;
+    }
+    if (active_driver) return apply_config(active_driver);
+    /* No screen selected yet, but the SPI boot stage may already have
+       attached the onboard panel: apply to it now. */
+    return apply_config(&onboard_screen_driver);
+}
+
+const ScreenConfig* screen_get_config(void)
+{
+    return config();
 }
 
 const ScreenDriver* screen_get_driver(void)

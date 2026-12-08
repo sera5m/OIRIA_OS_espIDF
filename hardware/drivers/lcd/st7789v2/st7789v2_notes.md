@@ -1,5 +1,15 @@
 # st7789v2 notes
 
+December 08, 2026, 12:51 CST
+
+## Overclock flag
+
+- `st7789v2_cfg_t` has `spi_overclock_hz` (80000000) and `allow_overclock` (default false) next to `spi_clock_hz` (40000000, in spec).
+- Why a flag and not 60 MHz: the S3 SPI source is APB 80 MHz (or XTAL). `spi_ll_master_cal_clock()` divides by whole n, and a request above 60 MHz is not divided (80 MHz). A request of exactly 60 MHz gives 40 MHz. So the choices are 80, 40, 26.7 ... MHz.
+- `st7789v2_set_allow_overclock(bool)` / `st7789v2_get_allow_overclock()`. It overrides `cfg.allow_overclock`. The SPI boot stage attaches the panel before any screen is selected, so if the device is already open the clock is changed on the live device through `lcd_spi_io_set_clock()` (remove and re-add the SPI device; bus and staging stay). It fails with `ESP_ERR_INVALID_STATE` while a send holds the bus, and then the flag is left as it was.
+- `st7789v2_init()` logs `ready: SPI <actual> kHz (asked <n>, overclock on/off)` using `spi_device_get_actual_freq()`.
+- al_scr reaches it through the new `ScreenDriver.set_config` hook.
+
 December 08, 2026, 03:00 CST
 
 Goal: the ST7789V2 driver is panel code only (reset, init, windows, SPI). Framebuffer, dirty tracking and drawing moved to `hardware/drivers/lcd/fb`. The SPI transport is `hardware/drivers/lcd/lcd_spi_io`.

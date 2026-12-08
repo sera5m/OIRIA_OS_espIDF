@@ -1,5 +1,9 @@
 # lcd_spi_io notes
 
+December 08, 2026, 12:51 CST
+
+- New `lcd_spi_io_set_clock(io, hz)`: the device clock is fixed at `spi_bus_add_device()`, so it removes the device and adds it again with the new clock. Bus and staging buffers stay. Refused while a begin/end block holds the bus, or if not open. The add-device code is now a helper used by open and set_clock.
+
 December 08, 2026, 02:55 CST
 
 Goal: one SPI transport for DC-pin panels, shared by st7789v2 and ssd1351, in the same scheme as IDF `esp_lcd_panel_io_spi`.

@@ -19,6 +19,17 @@
 extern "C" {
 #endif
 
+/* Generic screen properties, the same for every panel. A panel that has no
+   use for a property leaves its set_config NULL. */
+typedef struct
+{
+    /* SPI panels only. false (default): the panel's in-spec SPI clock
+       (ST7789V2: 40 MHz, datasheet limit 62.5 MHz). true: the panel's
+       overclock (ST7789V2: 80 MHz, the S3 APB clock directly, ~28 % over
+       spec). The S3 gives only 80 MHz / n, so 60 MHz is not available. */
+    bool allow_overclock;
+} ScreenConfig;
+
 typedef struct
 {
     const char* name;
@@ -32,12 +43,25 @@ typedef struct
     esp_err_t (*init)(void);
     /* fb sink: send dirty runs from the front buffer. */
     fb_sink_fn send;
+    /* Optional. Apply generic properties. Called by screen_set_config(),
+       and by screen_set_driver() when this driver is selected. */
+    esp_err_t (*set_config)(const ScreenConfig* config);
 } ScreenDriver;
+
+extern const ScreenConfig screen_cfg_default;   /* allow_overclock = false */
 
 /* Select a driver: runs its select() and makes it the fb sink.
    NULL detaches (presents keep their marks until a driver is set). */
 esp_err_t screen_set_driver(const ScreenDriver *driver);
 const ScreenDriver* screen_get_driver(void);
+
+/* Generic properties. al_scr is the owner of the value. If a driver is
+   active, its set_config() applies it now; otherwise it goes to the
+   onboard driver (attached early by the SPI boot stage). A driver with set_config NULL
+   ignores it (ESP_OK). NULL config restores screen_cfg_default.
+   Until the first call, a driver uses its own config (st7789v2_cfg_default). */
+esp_err_t screen_set_config(const ScreenConfig* config);
+const ScreenConfig* screen_get_config(void);
 /* Init the selected panel. */
 esp_err_t screen_init(void);
 

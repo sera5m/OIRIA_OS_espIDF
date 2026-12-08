@@ -1,5 +1,6 @@
 #pragma once
 #include <stddef.h>
+#include <stdbool.h>
 #include <stdint.h>
 #include "driver/gpio.h"
 #include "driver/spi_master.h"
@@ -8,7 +9,10 @@
 typedef struct {
     spi_host_device_t host;
     gpio_num_t pin_mosi, pin_sclk, pin_cs, pin_dc, pin_rst, pin_bl;
-    uint32_t spi_clock_hz;
+    uint32_t spi_clock_hz;            /* in-spec clock, used when allow_overclock is false */
+    uint32_t spi_overclock_hz;        /* used when allow_overclock is true (above the datasheet limit) */
+    bool     allow_overclock;         /* false: spi_clock_hz. true: spi_overclock_hz.
+                                         Set through al_scr: screen_set_config(). */
     uint8_t  spi_mode;
     uint16_t x_offset, y_offset;      /* panel GRAM offset of framebuffer (0,0) */
     size_t   staging_bytes;           /* per internal DMA staging buffer */

@@ -80,6 +80,10 @@ esp_err_t lcd_spi_io_stream_rect(lcd_spi_io_t* io, const uint16_t* src, size_t s
 /* Stream `n_px` copies of one pixel value (as stored), e.g. GRAM clear. */
 esp_err_t lcd_spi_io_stream_fill(lcd_spi_io_t* io, uint16_t px, size_t n_px);
 
+/* Change the requested clock. While open, the device is removed and added
+   again with the new clock (bus and staging kept). Returns
+   ESP_ERR_INVALID_STATE if not open or while a begin/end block holds the bus. */
+esp_err_t lcd_spi_io_set_clock(lcd_spi_io_t* io, uint32_t clock_hz);
 /* Actual SPI clock after the driver's divider choice, in Hz (0 if not open). */
 uint32_t lcd_spi_io_actual_hz(const lcd_spi_io_t* io);
 

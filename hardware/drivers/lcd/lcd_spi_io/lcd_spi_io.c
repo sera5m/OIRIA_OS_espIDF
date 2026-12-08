@@ -43,6 +43,22 @@ static esp_err_t drain(lcd_spi_io_t* io)
     return first;
 }
 
+/* Add the SPI device with io->cfg (clock included). */
+static esp_err_t add_device(lcd_spi_io_t* io)
+{
+    const lcd_spi_io_cfg_t* cfg = &io->cfg;
+    spi_device_interface_config_t devcfg = {
+        .mode = cfg->spi_mode,
+        .clock_speed_hz = (int)cfg->clock_hz,
+        .spics_io_num = cfg->pin_cs,
+        .queue_size = cfg->staging_count,
+        .flags = SPI_DEVICE_HALFDUPLEX | SPI_DEVICE_NO_DUMMY,
+    };
+    esp_err_t err = spi_bus_add_device(cfg->host, &devcfg, &io->dev);
+    if (err != ESP_OK) ESP_LOGE(TAG, "spi_bus_add_device: %s", esp_err_to_name(err));
+    return err;
+}
+
 esp_err_t lcd_spi_io_open(lcd_spi_io_t* io, const lcd_spi_io_cfg_t* cfg)
 {
     if (!io || !cfg) return ESP_ERR_INVALID_ARG;
@@ -89,18 +105,8 @@ esp_err_t lcd_spi_io_open(lcd_spi_io_t* io, const lcd_spi_io_cfg_t* cfg)
         }
     }
 
-    spi_device_interface_config_t devcfg = {
-        .mode = cfg->spi_mode,
-        .clock_speed_hz = (int)cfg->clock_hz,
-        .spics_io_num = cfg->pin_cs,
-        .queue_size = cfg->staging_count,
-        .flags = SPI_DEVICE_HALFDUPLEX | SPI_DEVICE_NO_DUMMY,
-    };
-    err = spi_bus_add_device(cfg->host, &devcfg, &io->dev);
-    if (err != ESP_OK) {
-        ESP_LOGE(TAG, "spi_bus_add_device: %s", esp_err_to_name(err));
-        goto fail;
-    }
+    err = add_device(io);
+    if (err != ESP_OK) goto fail;
 
     for (uint8_t i = 0; i < cfg->staging_count; i++) {
         io->staging[i] = heap_caps_aligned_alloc(LCD_SPI_IO_STAGING_ALIGN, cfg->staging_bytes,
@@ -139,10 +145,14 @@ esp_err_t lcd_spi_io_close(lcd_spi_io_t* io)
 {
     if (!io) return ESP_ERR_INVALID_ARG;
     if (!io->open) return ESP_OK;
-    esp_err_t first = lcd_spi_io_end(io);
-    esp_err_t err = spi_bus_remove_device(io->dev);
-    if (err != ESP_OK && first == ESP_OK) first = err;
-    io->dev = NULL;
+    esp_err_t first = ESP_OK;
+    esp_err_t err;
+    if (io->dev) {   /* NULL after a failed clock change */
+        first = lcd_spi_io_end(io);
+        err = spi_bus_remove_device(io->dev);
+        if (err != ESP_OK && first == ESP_OK) first = err;
+        io->dev = NULL;
+    }
     for (uint8_t i = 0; i < LCD_SPI_IO_MAX_STAGING; i++) {
         heap_caps_free(io->staging[i]);
         io->staging[i] = NULL;
@@ -154,6 +164,41 @@ esp_err_t lcd_spi_io_close(lcd_spi_io_t* io)
     }
     io->open = false;
     return first;
+}
+
+/* The SPI clock is fixed when the device is added, so a new clock means
+   removing the device and adding it again. The bus and the staging buffers
+   stay. Not while the bus is held (a begin/end block is running). */
+esp_err_t lcd_spi_io_set_clock(lcd_spi_io_t* io, uint32_t clock_hz)
+{
+    if (!io || clock_hz == 0) return ESP_ERR_INVALID_ARG;
+    if (!io->open) return ESP_ERR_INVALID_STATE;   /* open() memsets io: pass the clock in the open cfg */
+    if (io->cfg.clock_hz == clock_hz) return ESP_OK;
+    if (io->bus_held) return ESP_ERR_INVALID_STATE;
+
+    const uint32_t old_hz = io->cfg.clock_hz;
+    esp_err_t err = spi_bus_remove_device(io->dev);
+    if (err != ESP_OK) {
+        ESP_LOGE(TAG, "set_clock: remove device: %s", esp_err_to_name(err));
+        return err;
+    }
+    io->dev = NULL;
+    io->cfg.clock_hz = clock_hz;
+    err = add_device(io);
+    if (err != ESP_OK) {
+        io->cfg.clock_hz = old_hz;
+        if (add_device(io) != ESP_OK) {
+            ESP_LOGE(TAG, "set_clock: no SPI device left, reopening needed");
+            /* Free the staging buffers and the bus: open() memsets io. */
+            esp_err_t cerr = lcd_spi_io_close(io);
+            if (cerr != ESP_OK) ESP_LOGW(TAG, "set_clock: close: %s", esp_err_to_name(cerr));
+            return err;
+        }
+    }
+    if (err == ESP_OK)
+        ESP_LOGI(TAG, "clock: %u kHz (asked %u)", (unsigned)(lcd_spi_io_actual_hz(io) / 1000),
+                 (unsigned)(clock_hz / 1000));
+    return err;
 }
 
 esp_err_t lcd_spi_io_begin(lcd_spi_io_t* io)

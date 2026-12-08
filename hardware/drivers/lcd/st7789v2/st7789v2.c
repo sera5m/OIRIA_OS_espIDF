@@ -25,6 +25,11 @@ static const char* TAG = "st7789v2";
 #define ST7789V2_GPIO_LOW  0
 #define ST7789V2_GPIO_HIGH 1
 #define ST7789V2_BL_ON     1
+/* 80 MHz APB / 2. In spec: TSCYCW min 16 ns allows 62.5 MHz. */
+#define ST7789V2_SPI_CLOCK_IN_SPEC_HZ   40000000u
+/* APB 80 MHz direct (any request above 60 MHz). ~28 % over spec. */
+#define ST7789V2_SPI_CLOCK_OVERCLOCK_HZ 80000000u
+#define ST7789V2_HZ_PER_KHZ             1000u
 
 const st7789v2_cfg_t st7789v2_cfg_default = {
     .host          = SPI3_HOST,          /* the LCD has SPI3 to itself; SD is on SPI2 */
@@ -38,7 +43,14 @@ const st7789v2_cfg_t st7789v2_cfg_default = {
        min 16 ns -> 62.5 MHz max. The S3 SPI master clock is 80 MHz / n, so
        the fastest in-spec choice is 80 / 2 = 40 MHz. (The old 76 MHz request
        was rounded up to 80 MHz by spi_ll_master_cal_clock: out of spec.) */
-    .spi_clock_hz  = 40000000,
+    .spi_clock_hz  = ST7789V2_SPI_CLOCK_IN_SPEC_HZ,
+    /* Overclock: the S3 SPI source is APB 80 MHz. spi_ll_master_cal_clock()
+       only divides it by whole n (80/2, 80/3, ...), except that a request
+       above 60 MHz is not divided at all and runs at 80 MHz. So 60 MHz
+       cannot be had: asking for 60 gives 40, asking above 60 gives 80.
+       80 MHz is 28 % over the 62.5 MHz datasheet limit. Off by default. */
+    .spi_overclock_hz = ST7789V2_SPI_CLOCK_OVERCLOCK_HZ,
+    .allow_overclock  = false,           /* default: in spec (40 MHz) */
     .spi_mode      = 0,                  /* CPOL 0, CPHA 0 */
     .x_offset      = 0,                  // usually 0 for 240×320 panels centered
     .y_offset      = 20,                 // 320-280 = 40 → 20 top/bottom centering
@@ -62,6 +74,9 @@ _Static_assert(ST7789V2_BYTE_ORDER_COUNT == 2, "update byte order handling");
 
 static st7789v2_cfg_t s_cfg;
 static bool           s_cfg_set = false;
+/* Set by st7789v2_set_allow_overclock() (from al_scr). Overrides the cfg field. */
+static bool           s_overclock_override_set = false;
+static bool           s_overclock_override = false;
 static lcd_spi_io_t   s_io;
 static dev_sm_t       s_state = DEV_SM_IDLE;
 
@@ -126,6 +141,38 @@ dev_sm_t st7789v2_state(void)
     return s_state;
 }
 
+static bool overclock_allowed(void)
+{
+    return s_overclock_override_set ? s_overclock_override : cfg()->allow_overclock;
+}
+
+static uint32_t wanted_clock_hz(void)
+{
+    const st7789v2_cfg_t* c = cfg();
+    return overclock_allowed() ? c->spi_overclock_hz : c->spi_clock_hz;
+}
+
+esp_err_t st7789v2_set_allow_overclock(bool allow)
+{
+    const bool before = overclock_allowed();
+    s_overclock_override_set = true;
+    s_overclock_override = allow;
+    if (!s_io.open || before == overclock_allowed()) return ESP_OK;
+    /* Already attached (the SPI boot stage attaches before the screen is
+       selected): change the clock on the live device. */
+    esp_err_t err = lcd_spi_io_set_clock(&s_io, wanted_clock_hz());
+    if (err != ESP_OK) {
+        s_overclock_override = before;
+        ESP_LOGE(TAG, "overclock %s: %s", allow ? "on" : "off", esp_err_to_name(err));
+    }
+    return err;
+}
+
+bool st7789v2_get_allow_overclock(void)
+{
+    return overclock_allowed();
+}
+
 esp_err_t st7789v2_attach(void)
 {
     if (s_io.open) return ESP_OK;
@@ -145,7 +192,7 @@ esp_err_t st7789v2_attach(void)
         .pin_sclk = c->pin_sclk,
         .pin_cs = c->pin_cs,
         .pin_dc = c->pin_dc,
-        .clock_hz = c->spi_clock_hz,
+        .clock_hz = wanted_clock_hz(),
         .spi_mode = c->spi_mode,
         .staging_bytes = c->staging_bytes,
         .staging_count = c->staging_count,
@@ -269,7 +316,10 @@ esp_err_t st7789v2_init(void)
     }
     gpio_set_level(c->pin_bl, ST7789V2_BL_ON);
     s_state = DEV_SM_READY;
-    ESP_LOGI(TAG, "ready");
+    ESP_LOGI(TAG, "ready: SPI %u kHz (asked %u, overclock %s)",
+             (unsigned)(lcd_spi_io_actual_hz(&s_io) / ST7789V2_HZ_PER_KHZ),
+             (unsigned)(wanted_clock_hz() / ST7789V2_HZ_PER_KHZ),
+             overclock_allowed() ? "on" : "off");
     return ESP_OK;
 }
 
