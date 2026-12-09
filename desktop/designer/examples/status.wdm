@@ -1,0 +1,14 @@
+# A window, as the watch widget tree. Two spaces per parent.
+title 0 0 240 16 fg=D69A bg=1082 accent=7BFF border=2945 "Status"
+label 8 24 100 10 fg=D69A bg=0000 accent=7BFF border=2945 "Battery"
+bar 8 36 160 12 v=7 m=10 fg=D69A bg=0000 accent=7BFF border=2945
+arc 180 28 48 48 v=7 m=10 fg=D69A bg=0000 accent=7BFF border=2945
+label 8 56 80 10 fg=6B4D bg=0000 accent=7BFF border=2945 "Today"
+spark 8 68 150 36 fg=D69A bg=1082 accent=7BFF border=2945 "2 5 3 8 4 9 6"
+text 8 112 224 64 fg=D69A bg=0000 accent=7BFF border=2945 "A longer note that wraps inside the box the same way the watch wraps it."
+list 8 184 224 58 v=1 m=3 fg=D69A bg=0000 accent=7BFF border=2945
+  label 0 0 0 0 fg=D69A bg=0000 accent=7BFF border=2945 "Apps"
+  label 0 0 0 0 fg=D69A bg=0000 accent=7BFF border=2945 "Files"
+  label 0 0 0 0 fg=D69A bg=0000 accent=7BFF border=2945 "Settings"
+button 8 250 72 22 fg=D69A bg=1082 accent=7BFF border=7BFF "OK"
+button 88 250 72 22 focus fg=D69A bg=1082 accent=7BFF border=F81F "Back"

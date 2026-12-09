@@ -1,0 +1,477 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Window designer</title>
+<style>
+  :root { color-scheme: dark; }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; background: #12141a; color: #e6e2ee;
+    font: 13px/1.35 ui-sans-serif, system-ui, sans-serif; }
+  header { display: flex; gap: 8px; align-items: center; padding: 8px 12px;
+    border-bottom: 1px solid #2a2e3a; }
+  header strong { margin-right: 8px; }
+  #status { color: #f08080; margin-left: 8px; }
+  button, select, input, textarea { font: inherit; color: inherit; background: #1c2030;
+    border: 1px solid #3a4054; border-radius: 4px; padding: 4px 8px; }
+  button { cursor: pointer; }
+  button:hover { border-color: #7b9cff; }
+  #app { display: grid; grid-template-columns: 140px 1fr 280px; height: calc(100% - 42px); }
+  aside { overflow: auto; padding: 8px; border-right: 1px solid #2a2e3a; }
+  #side { border-right: 0; border-left: 1px solid #2a2e3a; }
+  #palette button { display: block; width: 100%; text-align: left; margin: 0 0 6px; }
+  main { overflow: auto; padding: 16px; }
+  #stage { position: relative; width: 720px; height: 840px; background: #000;
+    box-shadow: 0 0 0 1px #3a4054; }
+  #view { width: 720px; height: 840px; image-rendering: pixelated; display: block; background: #000; }
+  #overlay { position: absolute; inset: 0; }
+  .hit { position: absolute; outline: 1px dashed rgba(123,156,255,.45); }
+  .hit.on { outline: 1px solid #f080ff; z-index: 2; }
+  .handle { position: absolute; right: -3px; bottom: -3px; width: 8px; height: 8px;
+    background: #f080ff; cursor: nwse-resize; }
+  #tree { margin-bottom: 12px; }
+  .row { padding: 2px 4px; cursor: pointer; white-space: nowrap; }
+  .row.on { background: #2a2040; }
+  label { display: block; margin: 6px 0 2px; color: #9aa; }
+  #props input[type="text"], #props input[type="number"], #props textarea, #props select { width: 100%; }
+  #props textarea { min-height: 72px; resize: vertical; }
+  .grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
+  .rowbtns { display: flex; gap: 6px; margin-top: 10px; }
+</style>
+</head>
+<body>
+<header>
+  <strong>Window</strong>
+  <button id="save" type="button">Save</button>
+  <button id="openbtn" type="button">Open</button>
+  <input id="file" type="file" accept=".wdm,text/plain" hidden>
+  <button id="example" type="button">Example</button>
+  <span id="status"></span>
+</header>
+<div id="app">
+  <aside id="palette"></aside>
+  <main><div id="stage"><img id="view" alt=""><div id="overlay"></div></div></main>
+  <aside id="side">
+    <div id="tree"></div>
+    <form id="props"></form>
+  </aside>
+</div>
+<script>
+const SCALE = 3;
+const PANEL_W = 240, PANEL_H = 280;
+const THEME = { fg: "D69A", bg: "0000", accent: "7BFF", border: "2945" };
+const PALETTE = [
+  ["title", "Title", 240, 16, "Title"],
+  ["label", "Label", 120, 10, "Label"],
+  ["button", "Button", 80, 22, "Button"],
+  ["bar", "Bar", 160, 12, ""],
+  ["arc", "Arc", 48, 48, ""],
+  ["spark", "Spark", 140, 36, "2 5 3 8 4 9"],
+  ["text", "Text", 220, 56, "Text that wraps in the box."],
+  ["list", "List", 160, 44, ""],
+  ["box", "Box", 120, 72, ""]
+];
+
+let nodes = [];
+let seq = 1;
+let sel = null;
+let drag = null;
+let timer = 0;
+
+const $ = (id) => document.getElementById(id);
+function kids(id) { return nodes.filter(n => n.parent === id); }
+function byId(id) { return nodes.find(n => n.id === id) || null; }
+
+function fresh(type, w, h, text) {
+  const n = {
+    id: seq++, parent: null, type, x: 8, y: 8, w, h,
+    v: type === "bar" || type === "arc" ? 6 : 0,
+    m: type === "list" ? 3 : (type === "bar" || type === "arc" ? 10 : 1),
+    font: 8, focus: false, text: text || "",
+    fg: THEME.fg, bg: type === "button" || type === "title" || type === "spark" ? "1082" : THEME.bg,
+    accent: THEME.accent, border: THEME.border
+  };
+  return n;
+}
+
+function absOf(n) {
+  let x = n.x, y = n.y, p = byId(n.parent);
+  while (p) { x += p.x; y += p.y; p = byId(p.parent); }
+  return { x, y };
+}
+
+function hex(s) {
+  s = String(s || "0000").replace(/[^0-9a-fA-F]/g, "").toUpperCase();
+  return (s + "0000").slice(0, 4);
+}
+function esc(s) {
+  return '"' + String(s ?? "").replace(/\\/g, "\\\\").replace(/"/g, '\\"') + '"';
+}
+function wantsQuote(n) {
+  return n.type === "label" || n.type === "button" || n.type === "title"
+      || n.type === "text" || n.type === "spark";
+}
+function lineOf(n, depth) {
+  let s = "  ".repeat(depth) + n.type + " " + [n.x|0, n.y|0, n.w|0, n.h|0].join(" ");
+  s += " v=" + (n.v|0) + " m=" + (n.m|0) + " font=" + (n.font >= 12 ? 16 : 8);
+  if (n.focus) s += " focus";
+  s += " fg=" + hex(n.fg) + " bg=" + hex(n.bg) + " accent=" + hex(n.accent) + " border=" + hex(n.border);
+  if (wantsQuote(n)) s += " " + esc(n.text);
+  return s;
+}
+function serialize() {
+  const out = [];
+  (function walk(parent, depth) {
+    for (const n of kids(parent)) {
+      out.push(lineOf(n, depth));
+      walk(n.id, depth + 1);
+    }
+  })(null, 0);
+  return out.join("\n") + "\n";
+}
+
+function lex(rest) {
+  const tok = [];
+  let i = 0;
+  while (i < rest.length) {
+    while (rest[i] === " " || rest[i] === "\t") i++;
+    if (i >= rest.length || rest[i] === "#") break;
+    if (rest[i] === '"') {
+      i++;
+      let s = "";
+      while (i < rest.length && rest[i] !== '"') {
+        if (rest[i] === "\\" && i + 1 < rest.length) { i++; s += rest[i]; }
+        else s += rest[i];
+        i++;
+      }
+      if (rest[i] !== '"') throw new Error("unclosed quote");
+      i++;
+      tok.push({ q: 1, s });
+      continue;
+    }
+    let j = i;
+    while (j < rest.length && rest[j] !== " " && rest[j] !== "\t" && rest[j] !== '"') j++;
+    tok.push({ q: 0, s: rest.slice(i, j) });
+    i = j;
+  }
+  return tok;
+}
+function parseWdm(text) {
+  const built = [];
+  const stack = [null];
+  let idn = 1;
+  text.split(/\r?\n/).forEach((raw, idx) => {
+    let depth = 0;
+    while (raw[depth] === " ") depth++;
+    if (depth === raw.length || raw[depth] === "#") return;
+    if (depth % 2) throw new Error("line " + (idx + 1) + ": indent is two spaces");
+    depth /= 2;
+    if (depth >= stack.length) throw new Error("line " + (idx + 1) + ": indent has no parent");
+    const tok = lex(raw.slice(depth * 2));
+    if (!tok.length) return;
+    const type = tok[0].s;
+    const nums = [];
+    const n = fresh(type, 0, 0, "");
+    n.id = idn++;
+    n.parent = stack[depth];
+    for (let t = 1; t < tok.length; t++) {
+      const k = tok[t];
+      if (k.q) { n.text = k.s; continue; }
+      if (k.s === "focus") { n.focus = true; continue; }
+      const eq = k.s.indexOf("=");
+      if (eq > 0) {
+        const key = k.s.slice(0, eq), val = k.s.slice(eq + 1);
+        if (key === "v") n.v = parseInt(val, 10) || 0;
+        else if (key === "m") n.m = parseInt(val, 10) || 1;
+        else if (key === "font") n.font = parseInt(val, 10) || 8;
+        else if (key === "fg" || key === "bg" || key === "accent" || key === "border") n[key] = hex(val);
+        continue;
+      }
+      if (nums.length < 4) nums.push(parseInt(k.s, 10) || 0);
+    }
+    if (nums.length < 4) throw new Error("line " + (idx + 1) + ": need x y w h");
+    n.x = nums[0]; n.y = nums[1]; n.w = nums[2]; n.h = nums[3];
+    built.push(n);
+    stack.length = depth + 1;
+    stack.push(n.id);
+  });
+  nodes = built;
+  seq = idn;
+  sel = built.length ? built[0].id : null;
+}
+
+function addWidget(type, w, h, text) {
+  const n = fresh(type, w, h, text);
+  const cur = byId(sel);
+  if (cur && (cur.type === "box" || cur.type === "list")) n.parent = cur.id;
+  else if (cur) n.parent = cur.parent;
+  if (n.parent != null) { n.x = 4; n.y = 4; }
+  else n.y = 8 + (kids(null).length % 8) * 16;
+  nodes.push(n);
+  if (type === "list") {
+    ["One", "Two", "Three"].forEach(name => {
+      const c = fresh("label", 0, 0, name);
+      c.parent = n.id; c.x = 0; c.y = 0; c.w = 0; c.h = 0;
+      nodes.push(c);
+    });
+    n.m = 3; n.h = 44;
+  }
+  sel = n.id;
+  paint();
+  schedule();
+}
+
+function removeNode(id) {
+  const drop = new Set();
+  (function mark(i) { drop.add(i); kids(i).forEach(c => mark(c.id)); })(id);
+  nodes = nodes.filter(n => !drop.has(n.id));
+  if (drop.has(sel)) sel = null;
+}
+
+function moveSibling(id, dir) {
+  const n = byId(id);
+  if (!n) return;
+  const sibs = kids(n.parent);
+  const i = sibs.findIndex(s => s.id === id);
+  const j = i + dir;
+  if (j < 0 || j >= sibs.length) return;
+  const a = nodes.indexOf(sibs[i]), b = nodes.indexOf(sibs[j]);
+  const tmp = nodes[a]; nodes[a] = nodes[b]; nodes[b] = tmp;
+}
+
+function paintTree() {
+  const box = $("tree");
+  box.innerHTML = "";
+  const root = document.createElement("div");
+  root.className = "row" + (sel == null ? " on" : "");
+  root.textContent = "panel";
+  root.onclick = () => { sel = null; paint(); };
+  box.appendChild(root);
+  (function walk(parent, depth) {
+    for (const n of kids(parent)) {
+      const row = document.createElement("div");
+      row.className = "row" + (n.id === sel ? " on" : "");
+      row.style.paddingLeft = (8 + depth * 12) + "px";
+      row.textContent = n.type + (n.text ? "  " + n.text.slice(0, 18) : "");
+      row.onclick = () => { sel = n.id; paint(); };
+      box.appendChild(row);
+      walk(n.id, depth + 1);
+    }
+  })(null, 0);
+}
+
+function field(label, el) {
+  const l = document.createElement("label");
+  l.textContent = label;
+  $("props").appendChild(l);
+  $("props").appendChild(el);
+  return el;
+}
+function num(v, fn) {
+  const i = document.createElement("input");
+  i.type = "number"; i.value = v;
+  i.oninput = () => fn(parseInt(i.value, 10) || 0);
+  return i;
+}
+function paintProps() {
+  const form = $("props");
+  form.innerHTML = "";
+  const n = byId(sel);
+  if (!n) {
+    form.innerHTML = "<p>Select a widget, or add one. The picture is the 240×280 panel, drawn by the watch.</p>";
+    return;
+  }
+  const g = document.createElement("div");
+  g.className = "grid2";
+  form.appendChild(g);
+  function cell(label, el) {
+    const w = document.createElement("div");
+    const l = document.createElement("label");
+    l.textContent = label;
+    w.appendChild(l); w.appendChild(el); g.appendChild(w);
+  }
+  cell("x", num(n.x, v => { n.x = v; live(); }));
+  cell("y", num(n.y, v => { n.y = v; live(); }));
+  cell("w", num(n.w, v => { n.w = v; live(); }));
+  cell("h", num(n.h, v => { n.h = v; live(); }));
+  if (n.type === "bar" || n.type === "arc" || n.type === "list") {
+    cell("value", num(n.v, v => { n.v = v; live(); }));
+    cell("max", num(n.m, v => { n.m = Math.max(1, v); live(); }));
+  }
+  if (wantsQuote(n)) {
+    const t = n.type === "text"
+      ? document.createElement("textarea")
+      : document.createElement("input");
+    if (t.tagName === "INPUT") t.type = "text";
+    t.value = n.text;
+    t.oninput = () => { n.text = t.value; live(); };
+    field(n.type === "spark" ? "samples" : "text", t);
+  }
+  const font = document.createElement("select");
+  [["8", "6×8"], ["16", "8×16"]].forEach(([v, name]) => {
+    const o = document.createElement("option");
+    o.value = v; o.textContent = name;
+    if ((n.font >= 12 ? "16" : "8") === v) o.selected = true;
+    font.appendChild(o);
+  });
+  font.onchange = () => { n.font = parseInt(font.value, 10); live(); };
+  field("font", font);
+
+  const parent = document.createElement("select");
+  const opt0 = document.createElement("option");
+  opt0.value = ""; opt0.textContent = "panel";
+  parent.appendChild(opt0);
+  nodes.forEach(p => {
+    if (p.id === n.id) return;
+    if (p.type !== "box" && p.type !== "list") return;
+    const o = document.createElement("option");
+    o.value = String(p.id);
+    o.textContent = p.type + " " + p.id;
+    if (n.parent === p.id) o.selected = true;
+    parent.appendChild(o);
+  });
+  parent.onchange = () => {
+    const v = parent.value;
+    n.parent = v === "" ? null : parseInt(v, 10);
+    live();
+  };
+  field("parent", parent);
+
+  ["fg", "bg", "accent", "border"].forEach(key => {
+    const i = document.createElement("input");
+    i.type = "text"; i.value = n[key]; i.maxLength = 4;
+    i.oninput = () => { n[key] = hex(i.value); live(); };
+    field(key + " (RGB565)", i);
+  });
+  const focus = document.createElement("input");
+  focus.type = "checkbox"; focus.checked = !!n.focus;
+  focus.onchange = () => { n.focus = focus.checked; live(); };
+  field("focused", focus);
+
+  const btns = document.createElement("div");
+  btns.className = "rowbtns";
+  function btn(name, fn) {
+    const b = document.createElement("button");
+    b.type = "button"; b.textContent = name; b.onclick = fn;
+    btns.appendChild(b);
+  }
+  btn("Up", () => { moveSibling(n.id, -1); paint(); schedule(); });
+  btn("Down", () => { moveSibling(n.id, 1); paint(); schedule(); });
+  btn("Delete", () => { removeNode(n.id); paint(); schedule(); });
+  form.appendChild(btns);
+}
+
+function paintOverlay() {
+  const ov = $("overlay");
+  ov.innerHTML = "";
+  nodes.forEach(n => {
+    if (n.type === "label" && byId(n.parent) && byId(n.parent).type === "list") return;
+    const a = absOf(n);
+    const d = document.createElement("div");
+    d.className = "hit" + (n.id === sel ? " on" : "");
+    d.style.left = (a.x * SCALE) + "px";
+    d.style.top = (a.y * SCALE) + "px";
+    d.style.width = Math.max(4, n.w * SCALE) + "px";
+    d.style.height = Math.max(4, n.h * SCALE) + "px";
+    d.onpointerdown = (e) => startDrag(e, n, "move");
+    const h = document.createElement("div");
+    h.className = "handle";
+    h.onpointerdown = (e) => startDrag(e, n, "size");
+    d.appendChild(h);
+    ov.appendChild(d);
+  });
+}
+function paint() { paintTree(); paintProps(); paintOverlay(); }
+
+function startDrag(e, n, mode) {
+  e.preventDefault();
+  e.stopPropagation();
+  sel = n.id;
+  drag = { id: n.id, mode, sx: e.clientX, sy: e.clientY, x: n.x, y: n.y, w: n.w, h: n.h };
+  paint();
+}
+window.addEventListener("pointermove", (e) => {
+  if (!drag) return;
+  const n = byId(drag.id);
+  if (!n) return;
+  const dx = Math.round((e.clientX - drag.sx) / SCALE);
+  const dy = Math.round((e.clientY - drag.sy) / SCALE);
+  if (drag.mode === "move") { n.x = drag.x + dx; n.y = drag.y + dy; }
+  else { n.w = Math.max(4, drag.w + dx); n.h = Math.max(4, drag.h + dy); }
+  paintOverlay();
+  schedule();
+});
+window.addEventListener("pointerup", () => { drag = null; });
+$("overlay").addEventListener("pointerdown", (e) => {
+  if (e.target !== $("overlay")) return;
+  sel = null; paint();
+});
+window.addEventListener("keydown", (e) => {
+  if (e.key === "Delete" && sel != null && e.target.tagName !== "INPUT" && e.target.tagName !== "TEXTAREA") {
+    removeNode(sel); paint(); schedule();
+  }
+});
+
+function live() { paintOverlay(); schedule(); }
+function schedule() {
+  clearTimeout(timer);
+  timer = setTimeout(render, 80);
+}
+async function render() {
+  const body = serialize();
+  try {
+    const res = await fetch("/render", { method: "POST", body });
+    if (!res.ok) {
+      $("status").textContent = await res.text();
+      return;
+    }
+    const note = res.headers.get("X-Design-Note");
+    $("status").textContent = note || "";
+    const blob = await res.blob();
+    const url = URL.createObjectURL(blob);
+    const img = $("view");
+    const prev = img.src;
+    img.src = url;
+    if (prev.startsWith("blob:")) URL.revokeObjectURL(prev);
+  } catch (err) {
+    $("status").textContent = String(err);
+  }
+}
+
+$("save").onclick = () => {
+  const blob = new Blob([serialize()], { type: "text/plain" });
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(blob);
+  a.download = "window.wdm";
+  a.click();
+};
+$("openbtn").onclick = () => $("file").click();
+$("file").onchange = () => {
+  const f = $("file").files[0];
+  if (!f) return;
+  const r = new FileReader();
+  r.onload = () => { try { parseWdm(String(r.result)); paint(); schedule(); $("status").textContent = ""; }
+    catch (e) { $("status").textContent = String(e.message || e); } };
+  r.readAsText(f);
+};
+$("example").onclick = () => loadExample();
+
+async function loadExample() {
+  const res = await fetch("/examples/status.wdm");
+  parseWdm(await res.text());
+  paint();
+  schedule();
+}
+
+const pal = $("palette");
+PALETTE.forEach(([type, name, w, h, text]) => {
+  const b = document.createElement("button");
+  b.type = "button"; b.textContent = name;
+  b.onclick = () => addWidget(type, w, h, text);
+  pal.appendChild(b);
+});
+
+loadExample();
+</script>
+</body>
+</html>
