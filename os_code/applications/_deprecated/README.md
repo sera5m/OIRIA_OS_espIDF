@@ -13,7 +13,7 @@ Moved with `git mv`, so `git log --follow` still works:
 | `watch/` | WatchApp, the default app opened at boot |
 | `menu/` | `app_launcher_menu`, the launcher |
 | `fileviewer/` | File_Viewer_App (with `file_viewer_notes.md`) |
-| `browser/` | BrowserApp and `html_to_mwenv` (HTML to MWenv `<\|tag\|>` markup) |
+| `browser/` | BrowserApp and `html_to_mwenv` (HTML to OML, for `Window::SetOml`) |
 | `pong/`, `snake/`, `2048/` | games; `game_stats.hpp` is shared by the three |
 | `siggen/`, `scope/`, `siglab/` | signal generator and scope apps; `siglab/trace_plot.hpp` is shared |
 | `health/` | HealthApp |

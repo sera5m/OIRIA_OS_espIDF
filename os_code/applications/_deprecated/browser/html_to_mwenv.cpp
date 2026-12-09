@@ -145,32 +145,31 @@ static void decode_entity(const char* s, size_t len, size_t& i, std::string& out
     }
 }
 
-// Escape characters that would confuse MWenv tokenizer (<| …)
-static void append_plain(std::string& out, const char* t, size_t n) {
+// Escape characters that are OML syntax. <pre> newlines stay; other
+// newlines are spaces (OML collapses runs of whitespace).
+static void append_oml_text(std::string& out, const char* t, size_t n, bool pre) {
     for (size_t i = 0; i < n; ++i) {
-        char c = t[i];
-        if (c == '<' && i + 1 < n && t[i + 1] == '|') {
-            out += "< "; // break the tag sequence
-            continue;
-        }
+        unsigned char c = (unsigned char)t[i];
         if (c == '\r') continue;
-        if (c == '\n' || c == '\t') c = ' ';
-        // collapse runs of spaces lightly at emit time is hard; keep single spaces
-        out.push_back(c);
+        if (c == '&') { out += "&" "amp;"; continue; }
+        if (c == '<') { out += "&" "lt;"; continue; }
+        if (c == '>') { out += "&" "gt;"; continue; }
+        if (!pre && (c == '\n' || c == '\t' || c == '\f')) c = ' ';
+        out.push_back((char)c);
     }
 }
 
-static void append_decoded_text(std::string& out, const char* s, size_t len) {
+static void append_decoded_text(std::string& out, const char* s, size_t len, bool pre) {
     size_t i = 0;
     while (i < len) {
         if (s[i] == '&') {
             std::string tmp;
             decode_entity(s, len, i, tmp);
-            append_plain(out, tmp.c_str(), tmp.size());
+            append_oml_text(out, tmp.c_str(), tmp.size(), pre);
         } else {
             size_t j = i;
             while (j < len && s[j] != '&') ++j;
-            append_plain(out, s + i, j - i);
+            append_oml_text(out, s + i, j - i, pre);
             i = j;
         }
     }
@@ -247,6 +246,10 @@ static bool parse_tag(const char* s, size_t len, size_t& i, Tag& out) {
 
 // ---------------------------------------------------------------------------
 // Converter state machine
+//
+// Every HTML open pushes a mark (how many OML tags it opened). The matching
+// close pops that many. Ignored tags push 0, so a stray close cannot eat
+// a real span. OML only has text/p/span/b/i/u/s/br, so unknown HTML is omitted.
 // ---------------------------------------------------------------------------
 
 struct Conv {
@@ -254,60 +257,129 @@ struct Conv {
     HtmlDoc& doc;
     std::string& out;
 
-    int size_stack[16];
-    int size_sp = 0;
-    uint16_t color_stack[16];
-    int color_sp = 0;
+    std::vector<std::string> stack;
+    std::vector<int> marks;
+    int paras = 0;
     bool in_pre = false;
     bool in_script = false;
     bool in_style = false;
     bool in_title = false;
-    int  skip_depth = 0; // nested ignored regions (script/style/svg/…)
+    int  skip_depth = 0;
     int  list_depth = 0;
-    int ol_counter[8] = {0};
-    bool pending_space = false;
+    int  ol_counter[8] = {0};
+    bool ol_here[8] = {false};
+    bool truncated = false;
 
     Conv(const HtmlConvertOptions& o, HtmlDoc& d)
-        : opt(o), doc(d), out(d.markup) {
-        size_stack[0] = o.base_size;
-        color_stack[0] = o.default_color;
+        : opt(o), doc(d), out(d.markup) {}
+
+    bool is_open(const char* tag) const {
+        for (const auto& s : stack)
+            if (s == tag) return true;
+        return false;
     }
 
-    int cur_size() const { return size_stack[size_sp]; }
-    uint16_t cur_color() const { return color_stack[color_sp]; }
-
-    void push_size(int s) {
-        if (size_sp + 1 < 16) size_stack[++size_sp] = s;
-        char buf[24];
-        snprintf(buf, sizeof(buf), "<|size=%d|>", s);
-        out += buf;
-    }
-    void pop_size() {
-        if (size_sp > 0) --size_sp;
-        char buf[24];
-        snprintf(buf, sizeof(buf), "<|size=%d|>", cur_size());
-        out += buf;
-    }
-    void push_color(uint16_t c) {
-        if (color_sp + 1 < 16) color_stack[++color_sp] = c;
-        char buf[28];
-        snprintf(buf, sizeof(buf), "<|color=0x%04X|>", (unsigned)c);
-        out += buf;
-    }
-    void pop_color() {
-        if (color_sp > 0) --color_sp;
-        char buf[28];
-        snprintf(buf, sizeof(buf), "<|color=0x%04X|>", (unsigned)cur_color());
-        out += buf;
+    void close_top() {
+        if (stack.empty() || stack.back() == "text") return;
+        out += "</";
+        out += stack.back();
+        out += ">";
+        stack.pop_back();
     }
 
-    void emit_nl() {
-        // avoid runaway blank lines
-        if (out.size() >= 4 && out.compare(out.size() - 4, 4, "<|n|>") == 0)
-            return;
-        out += "<|n|>";
-        pending_space = false;
+    void close_inlines() {
+        while (!stack.empty()) {
+            const std::string& t = stack.back();
+            if (t == "p" || t == "text") break;
+            close_top();
+        }
     }
+
+    void close_n(int n) {
+        while (n-- > 0) close_top();
+    }
+
+    /* 1 if a <p> was opened. At the paragraph cap, a <br/> stays inside
+       the current paragraph so the document still parses. */
+    int open_p() {
+        close_inlines();
+        if (paras >= 14 && is_open("p")) {
+            out += "<br/>";
+            return 0;
+        }
+        if (is_open("p")) {
+            close_inlines();
+            if (!stack.empty() && stack.back() == "p") {
+                out += "</p>";
+                stack.pop_back();
+            }
+        }
+        if (paras >= 15) {
+            if (is_open("p")) out += "<br/>";
+            return 0;
+        }
+        out += "<p>";
+        stack.push_back("p");
+        paras++;
+        return 1;
+    }
+
+    void ensure_p() {
+        if (!is_open("p")) open_p();
+    }
+
+    int open_span(bool has_color, uint16_t color, bool has_size, int size) {
+        if (stack.size() >= 7) return 0;
+        if (!is_open("p")) {
+            if (!open_p()) return 0;
+        }
+        out += "<span";
+        if (has_color) {
+            char buf[8];
+            snprintf(buf, sizeof(buf), "%04X", (unsigned)color);
+            out += " color=\"";
+            out += buf;
+            out += "\"";
+        }
+        if (has_size) {
+            int s = size;
+            if (s < 1) s = 1;
+            if (s > 16) s = 16;
+            char buf[24];
+            snprintf(buf, sizeof(buf), " size=\"%d\"", s);
+            out += buf;
+        }
+        out += ">";
+        stack.push_back("span");
+        return 1;
+    }
+
+    int open_flag(const char* tag) {
+        if (stack.size() >= 7) return 0;
+        ensure_p();
+        if (!is_open("p")) return 0;
+        out += "<";
+        out += tag;
+        out += ">";
+        stack.push_back(tag);
+        return 1;
+    }
+
+    bool tag_has_color(const Tag& t, uint16_t* c) const {
+        std::string col = attr_get(t, "color");
+        std::string st = attr_get(t, "style");
+        if (!col.empty()) {
+            *c = color_from_attr(col);
+            return true;
+        }
+        if (st.find("color") != std::string::npos) {
+            *c = color_from_attr(st);
+            return true;
+        }
+        return false;
+    }
+
+    void push_mark(int frames) { marks.push_back(frames); }
 
     void emit_text(const char* t, size_t n) {
         if (skip_depth || in_script || in_style) return;
@@ -318,29 +390,42 @@ struct Conv {
                 if (t[i] == '&') decode_entity(t, n, i, tmp);
                 else tmp.push_back(t[i++]);
             }
-            // trim
             while (!tmp.empty() && is_ws(tmp.front())) tmp.erase(tmp.begin());
             while (!tmp.empty() && is_ws(tmp.back())) tmp.pop_back();
             if (!tmp.empty()) doc.title = tmp;
             return;
         }
         if (n == 0) return;
-        if (!in_pre) {
-            // collapse leading whitespace into a single pending space
-            size_t a = 0;
-            while (a < n && is_ws(t[a])) ++a;
-            if (a == n) { pending_space = true; return; }
-            if (pending_space || (a > 0 && !out.empty() && out.back() != '>' && out.back() != ' '))
-                out.push_back(' ');
-            pending_space = false;
-            // trim trailing for now; keep internal
-            size_t b = n;
-            while (b > a && is_ws(t[b - 1])) --b;
-            if (b < n) pending_space = true;
-            append_decoded_text(out, t + a, b - a);
-        } else {
-            append_decoded_text(out, t, n);
+        if (in_pre) {
+            size_t i = 0;
+            while (i < n) {
+                size_t j = i;
+                while (j < n && t[j] != '\n') ++j;
+                if (j > i) {
+                    ensure_p();
+                    append_decoded_text(out, t + i, j - i, true);
+                }
+                if (j < n && t[j] == '\n') {
+                    ensure_p();
+                    out += "<br/>";
+                    ++j;
+                }
+                i = j;
+            }
+            return;
         }
+        size_t a = 0;
+        while (a < n && is_ws(t[a])) ++a;
+        if (a == n) {
+            if (is_open("p")) out.push_back(' ');
+            return;
+        }
+        ensure_p();
+        if (a > 0 && !out.empty() && out.back() != '>') out.push_back(' ');
+        size_t b = n;
+        while (b > a && is_ws(t[b - 1])) --b;
+        append_decoded_text(out, t + a, b - a, false);
+        if (b < n) out.push_back(' ');
     }
 
     void open_tag(const Tag& t) {
@@ -351,51 +436,81 @@ struct Conv {
             if (n == "script") in_script = true;
             if (n == "style")  in_style = true;
             ++skip_depth;
+            push_mark(0);
             return;
         }
-        if (skip_depth) return;
+        if (skip_depth) { push_mark(0); return; }
 
-        if (n == "title") { in_title = true; return; }
-        if (n == "br") { emit_nl(); return; }
+        if (n == "title") { in_title = true; push_mark(0); return; }
+
+        if (n == "br") {
+            ensure_p();
+            out += "<br/>";
+            push_mark(0);
+            return;
+        }
         if (n == "hr") {
-            emit_nl();
-            push_color(opt.muted_color);
+            int pushed = open_p();
+            uint16_t c = opt.muted_color;
+            pushed += open_span(true, c, false, 0);
             out += "----------";
-            pop_color();
-            emit_nl();
+            close_n(pushed);
+            push_mark(0);
             return;
         }
-        if (n == "p" || n == "div" || n == "section" || n == "article" ||
-            n == "header" || n == "footer" || n == "main" || n == "blockquote") {
-            emit_nl();
+        if (n == "pre") { in_pre = true; push_mark(0); return; }
+
+        if (n == "h1" || n == "h2" || n == "h3" || n == "h4" || n == "h5" || n == "h6") {
+            int sz = opt.base_size;
+            uint16_t col = opt.default_color;
+            bool has_col = false;
+            if (n == "h1") { sz += 3; col = 0xFFE0; has_col = true; }
+            else if (n == "h2") { sz += 2; col = 0xF7BE; has_col = true; }
+            else if (n == "h3") { sz += 1; col = 0xEF5D; has_col = true; }
+            else sz += 1;
+            if (sz > 16) sz = 16;
+            int pushed = open_p();
+            pushed += open_span(has_col, col, true, sz);
+            push_mark(pushed);
             return;
         }
-        if (n == "pre" || n == "code") {
-            if (n == "pre") { in_pre = true; emit_nl(); }
-            push_color(opt.code_color);
+
+        if (n == "p" || n == "blockquote") {
+            int pushed = open_p();
+            uint16_t c = 0;
+            if (tag_has_color(t, &c)) pushed += open_span(true, c, false, 0);
+            push_mark(pushed);
             return;
         }
-        if (n == "h1") { emit_nl(); push_size(std::min(4, 16)); push_color(0xFFE0); return; }
-        if (n == "h2") { emit_nl(); push_size(std::min(3, 16)); push_color(0xF7BE); return; }
-        if (n == "h3") { emit_nl(); push_size(std::min(2, 16)); push_color(0xEF5D); return; }
-        if (n == "h4" || n == "h5" || n == "h6") {
-            emit_nl(); push_size(std::min(2, 16)); return;
+
+        if (n == "code") {
+            int pushed = open_span(true, opt.code_color, false, 0);
+            push_mark(pushed);
+            return;
         }
-        if (n == "b" || n == "strong") { out += "<|b|>"; return; }
-        if (n == "i" || n == "em")     { out += "<|i|>"; return; }
-        if (n == "u")                  { out += "<|u|>"; return; }
-        if (n == "s" || n == "strike" || n == "del") { out += "<|s|>"; return; }
-        if (n == "small") { push_size(std::max(1, cur_size() - 1)); return; }
-        if (n == "big")   { push_size(std::min(16, cur_size() + 1)); return; }
+        if (n == "b" || n == "strong") { push_mark(open_flag("b")); return; }
+        if (n == "i" || n == "em")     { push_mark(open_flag("i")); return; }
+        if (n == "u")                  { push_mark(open_flag("u")); return; }
+        if (n == "s" || n == "strike" || n == "del") { push_mark(open_flag("s")); return; }
+
+        if (n == "small") {
+            int s = opt.base_size - 1;
+            if (s < 1) s = 1;
+            push_mark(open_span(false, 0, true, s));
+            return;
+        }
+        if (n == "big") {
+            int s = opt.base_size + 1;
+            if (s > 16) s = 16;
+            push_mark(open_span(false, 0, true, s));
+            return;
+        }
 
         if (n == "span" || n == "font") {
-            std::string st = attr_get(t, "style");
-            std::string col = attr_get(t, "color");
-            uint16_t c = 0xFFFF;
-            if (!col.empty()) c = color_from_attr(col);
-            else if (!st.empty()) c = color_from_attr(st);
-            if (c != 0xFFFF || !col.empty() || st.find("color") != std::string::npos)
-                push_color(c == 0xFFFF ? opt.default_color : c);
+            uint16_t c = 0;
+            int pushed = 0;
+            if (tag_has_color(t, &c)) pushed = open_span(true, c, false, 0);
+            push_mark(pushed);
             return;
         }
 
@@ -405,63 +520,68 @@ struct Conv {
             lk.href = href;
             lk.index = (int)doc.links.size() + 1;
             doc.links.push_back(lk);
-            push_color(opt.link_color);
-            out += "<|u|>";
+            int pushed = open_flag("u");
+            pushed += open_span(true, opt.link_color, false, 0);
+            push_mark(pushed);
             return;
         }
 
         if (n == "ul" || n == "ol") {
-            emit_nl();
-            if (list_depth < 7) {
-                if (n == "ol") ol_counter[list_depth] = 0;
+            if (list_depth < 8) {
+                ol_here[list_depth] = (n == "ol");
+                ol_counter[list_depth] = 0;
             }
             ++list_depth;
+            push_mark(0);
             return;
         }
         if (n == "li") {
-            emit_nl();
-            for (int d = 1; d < list_depth; ++d) out += "  ";
-            // ordered?
-            // We don't track ul vs ol perfectly per depth; use bullet always unless ol_counter set
-            if (list_depth > 0 && list_depth <= 8) {
-                // Prefer bullet; if parent was ol, counter was zeroed on open
-                // Simple approach: numbered if any ancestor opened ol this depth-1
-                int idx = list_depth - 1;
-                if (idx >= 0 && idx < 8 && ol_counter[idx] >= 0) {
-                    // Heuristic: if counter was used, keep numbering
-                    ol_counter[idx]++;
-                    char buf[12];
-                    snprintf(buf, sizeof(buf), "%d. ", ol_counter[idx]);
-                    // Always bullet for reliability on tiny screen
-                    (void)buf;
-                }
+            int pushed = open_p();
+            int idx = list_depth - 1;
+            if (idx >= 0 && idx < 8 && ol_here[idx]) {
+                ol_counter[idx]++;
+                char buf[16];
+                snprintf(buf, sizeof(buf), "%d. ", ol_counter[idx]);
+                out += buf;
+            } else {
+                out += "* ";
             }
-            out += "* ";
+            push_mark(pushed);
             return;
         }
 
-        if (n == "tr") { emit_nl(); return; }
+        if (n == "tr") { push_mark(open_p()); return; }
         if (n == "td" || n == "th") {
+            ensure_p();
             out += " | ";
-            if (n == "th") out += "<|b|>";
+            int pushed = 0;
+            if (n == "th") pushed = open_flag("b");
+            push_mark(pushed);
             return;
         }
         if (n == "img") {
             std::string alt = attr_get(t, "alt");
-            if (alt.empty()) alt = "[img]";
-            push_color(opt.muted_color);
+            if (alt.empty()) alt = "img";
+            int pushed = open_span(true, opt.muted_color, false, 0);
             out += "[";
-            append_decoded_text(out, alt.c_str(), alt.size());
+            append_decoded_text(out, alt.c_str(), alt.size(), false);
             out += "]";
-            pop_color();
+            close_n(pushed);
+            push_mark(0);
             return;
         }
-        // html, body, head, meta, link, table, tbody, … → no-op
+
+        /* html, body, div, table, and anything else: no OML tag. */
+        push_mark(0);
     }
 
     void close_tag(const Tag& t) {
+        int frames = 0;
+        if (!marks.empty()) {
+            frames = marks.back();
+            marks.pop_back();
+        }
         const std::string& n = t.name;
-
         if (n == "script" || n == "style" || n == "svg" || n == "iframe" ||
             n == "object" || n == "noscript") {
             if (skip_depth > 0) --skip_depth;
@@ -470,65 +590,39 @@ struct Conv {
             return;
         }
         if (skip_depth) return;
-
         if (n == "title") { in_title = false; return; }
-        if (n == "p" || n == "div" || n == "section" || n == "article" ||
-            n == "header" || n == "footer" || n == "main" || n == "blockquote") {
-            emit_nl();
+        if (n == "pre") { in_pre = false; return; }
+        if (n == "a" && opt.emit_link_markers && !doc.links.empty()) {
+            close_n(frames);
+            char buf[16];
+            snprintf(buf, sizeof(buf), "[%d]", doc.links.back().index);
+            out += buf;
             return;
         }
-        if (n == "pre") { in_pre = false; pop_color(); emit_nl(); return; }
-        if (n == "code") { pop_color(); return; }
-        if (n == "h1" || n == "h2" || n == "h3" || n == "h4" || n == "h5" || n == "h6") {
-            if (n == "h1" || n == "h2" || n == "h3") pop_color();
-            pop_size();
-            emit_nl();
-            return;
-        }
-        if (n == "b" || n == "strong") { out += "<|/b|>"; return; }
-        if (n == "i" || n == "em")     { out += "<|/i|>"; return; }
-        if (n == "u")                  { out += "<|/u|>"; return; }
-        if (n == "s" || n == "strike" || n == "del") { out += "<|/s|>"; return; }
-        if (n == "small" || n == "big") { pop_size(); return; }
-
-        if (n == "span" || n == "font") {
-            // Only pop if we pushed — we always push_color on open when style present;
-            // cheap approach: always pop_color if stack deeper than 0 and we may have pushed.
-            // Safer: track push count. For simplicity pop if color_sp>0 and attr had color.
-            // Caller may over-pop; keep minimum depth 0.
-            // We pushed only when color resolved — mirror with a flag is better.
-            // Approximate: if style or color attr existed, pop.
-            // Re-parse isn't available; just leave color until next explicit change.
-            // Actually open_tag always push_color for span with style/color. Pop always for span:
-            // Too aggressive if no color — open_tag only pushes when color found.
-            // Track with a side channel is heavy; accept sticky color until next heading.
-            return;
-        }
-
-        if (n == "a") {
-            out += "<|/u|>";
-            if (opt.emit_link_markers && !doc.links.empty()) {
-                char buf[16];
-                snprintf(buf, sizeof(buf), "[%d]", doc.links.back().index);
-                out += buf;
-            }
-            pop_color();
-            // store label is hard without buffering; leave href only
-            return;
-        }
-
         if (n == "ul" || n == "ol") {
             if (list_depth > 0) --list_depth;
-            emit_nl();
             return;
         }
-        if (n == "th") { out += "<|/b|>"; return; }
+        close_n(frames);
+    }
+
+    void finish() {
+        close_inlines();
+        while (!stack.empty() && stack.back() != "text") close_top();
+        if (truncated && paras < 15) {
+            open_p();
+            int sp = open_span(true, 0xF800, false, 0);
+            out += "[truncated]";
+            close_n(sp);
+            close_inlines();
+            while (!stack.empty() && stack.back() != "text") close_top();
+        }
+        if (!stack.empty() && stack.back() == "text") {
+            out += "</text>";
+            stack.pop_back();
+        }
     }
 };
-
-// ---------------------------------------------------------------------------
-// Public API
-// ---------------------------------------------------------------------------
 
 HtmlDoc html_to_mwenv(const char* html, size_t len, const HtmlConvertOptions& opt) {
     HtmlDoc doc;
@@ -538,23 +632,17 @@ HtmlDoc html_to_mwenv(const char* html, size_t len, const HtmlConvertOptions& op
     }
 
     Conv c(opt, doc);
-    // seed default size/color
-    {
-        char buf[48];
-        snprintf(buf, sizeof(buf), "<|size=%d|><|color=0x%04X|>",
-                 opt.base_size, (unsigned)opt.default_color);
-        doc.markup = buf;
-    }
+    doc.markup = "<text id=\"page\" wrap=\"word\">";
+    c.stack.push_back("text");
 
     size_t i = 0;
     while (i < len) {
         if ((int)doc.markup.size() >= opt.max_output_chars) {
-            doc.markup += "<|n|><|color=0xF800|>[truncated]<|color=0xFFFF|>";
+            c.truncated = true;
             break;
         }
 
         if (html[i] == '<') {
-            // comment
             if (i + 3 < len && html[i + 1] == '!' && html[i + 2] == '-' && html[i + 3] == '-') {
                 i += 4;
                 while (i + 2 < len && !(html[i] == '-' && html[i + 1] == '-' && html[i + 2] == '>'))
@@ -562,8 +650,7 @@ HtmlDoc html_to_mwenv(const char* html, size_t len, const HtmlConvertOptions& op
                 if (i + 2 < len) i += 3;
                 continue;
             }
-            // doctype
-            if (i + 2 < len && html[i + 1] == '!' ) {
+            if (i + 2 < len && html[i + 1] == '!') {
                 while (i < len && html[i] != '>') ++i;
                 if (i < len) ++i;
                 continue;
@@ -572,7 +659,6 @@ HtmlDoc html_to_mwenv(const char* html, size_t len, const HtmlConvertOptions& op
             Tag tag;
             size_t before = i;
             if (!parse_tag(html, len, i, tag)) {
-                // treat '<' as text
                 i = before + 1;
                 c.emit_text("<", 1);
                 continue;
@@ -590,22 +676,25 @@ HtmlDoc html_to_mwenv(const char* html, size_t len, const HtmlConvertOptions& op
         }
     }
 
+    c.finish();
     if (doc.title.empty()) doc.title = "Untitled";
     doc.ok = true;
     return doc;
 }
 
 std::string plain_to_mwenv(const char* text, size_t len) {
-    std::string out = "<|size=1|><|color=0xFFFF|>";
-    if (!text || !len) return out;
-    size_t i = 0;
-    while (i < len) {
-        if (text[i] == '\n') { out += "<|n|>"; ++i; continue; }
-        if (text[i] == '\r') { ++i; continue; }
-        size_t j = i;
-        while (j < len && text[j] != '\n' && text[j] != '\r') ++j;
-        append_plain(out, text + i, j - i);
-        i = j;
+    std::string out = "<text wrap=\"word\"><p>";
+    if (text && len) {
+        size_t i = 0;
+        while (i < len) {
+            if (text[i] == '\n') { out += "<br/>"; ++i; continue; }
+            if (text[i] == '\r') { ++i; continue; }
+            size_t j = i;
+            while (j < len && text[j] != '\n' && text[j] != '\r') ++j;
+            append_oml_text(out, text + i, j - i, false);
+            i = j;
+        }
     }
+    out += "</p></text>";
     return out;
 }

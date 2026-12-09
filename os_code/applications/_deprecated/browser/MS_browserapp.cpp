@@ -266,7 +266,7 @@ void BrowserApp::navigate(const std::string& target, bool push_hist) {
 
     if (!doc.ok) {
         ESP_LOGW(TAG, "Convert failed: %s", doc.error.c_str());
-        doc.markup = "<|size=2|><|color=0xF800|>Convert error<|n|>";
+        doc.markup = "<text wrap=\"word\"><p><span color=\"F800\">Convert error</span></p></text>";
         doc.title = "Error";
     }
 
@@ -282,75 +282,18 @@ void BrowserApp::navigate(const std::string& target, bool push_hist) {
 }
 
 void BrowserApp::apply_doc() {
-    // Split markup into lines on <|n|> for scroll windowing
-    lines.clear();
-    const std::string& m = doc.markup;
-    size_t i = 0;
-    while (i < m.size()) {
-        size_t j = m.find("<|n|>", i);
-        if (j == std::string::npos) {
-            lines.push_back(m.substr(i));
-            break;
-        }
-        lines.push_back(m.substr(i, j - i));
-        i = j + 5;
-    }
-    if (lines.empty()) lines.push_back("");
+    /* The page is one OML document. Line slicing on <|n|> used to feed
+       SetText; SetOml takes the whole block. */
     rebuild_viewport();
 }
 
 void BrowserApp::rebuild_viewport() {
     if (!win) return;
-    if (scroll < 0) scroll = 0;
-    int max_s = std::max(0, (int)lines.size() - visible_lines);
-    if (scroll > max_s) scroll = max_s;
-
-    // Chrome + visible slice
-    std::string body;
-    body.reserve(2048);
-
-    // Title bar + WiFi banner
-    char chrome[220];
-    refresh_wifi_status();
-    snprintf(chrome, sizeof(chrome),
-             "<|size=1|><|color=0x07FF|>%s  <|color=%s|>[%s]<|n|>"
-             "<|color=0x8410|>%s<|n|>"
-             "<|color=0x5A6B|>---------------------------<|n|>",
-             doc.title.c_str(),
-             wifi_ok ? "0x07E0" : "0xF800",
-             wifi_ok ? "WiFi OK" : "No WiFi",
-             url.c_str());
-    body += chrome;
-    if (!wifi_ok && show_wifi_banner) {
-        body += "<|color=0xF800|>Connect WiFi in Wireless app for http://<|n|>";
-    }
-
-    // Content window
-    int end = std::min((int)lines.size(), scroll + visible_lines);
-    for (int li = scroll; li < end; ++li) {
-        body += lines[li];
-        body += "<|n|>";
-    }
-
-    // Footer: scroll pos + link hint
-    body += "<|color=0x5A6B|>---------------------------<|n|>";
-    char foot[128];
-    if (!doc.links.empty()) {
-        int idx = selected_link;
-        if (idx < 1 || idx > (int)doc.links.size()) idx = 1;
-        const auto& lk = doc.links[idx - 1];
-        snprintf(foot, sizeof(foot),
-                 "<|size=1|><|color=0xAD55|>%d/%d  link[%d] %s",
-                 scroll + 1, std::max(1, (int)lines.size()),
-                 idx, lk.href.c_str());
-    } else {
-        snprintf(foot, sizeof(foot),
-                 "<|size=1|><|color=0xAD55|>%d/%d  (no links)",
-                 scroll + 1, std::max(1, (int)lines.size()));
-    }
-    body += foot;
-
-    win->SetText(body.c_str());
+    const char* empty = "<text wrap=\"word\"><p></p></text>";
+    const char* src = doc.markup.empty() ? empty : doc.markup.c_str();
+    size_t n = doc.markup.empty() ? strlen(empty) : doc.markup.size();
+    if (win->SetOml(src, n) != ESP_OK)
+        ESP_LOGW(TAG, "SetOml failed for %s", url.c_str());
     win->dirty = true;
 }
 
