@@ -375,6 +375,7 @@ static bool serial_read_line(char *buf, size_t cap, int *pos)
 #define MODE_EXPL_H      76
 
 /* One line of mode-screen text: the 6x8 font on black blocks. */
+/* TODO: unfuck this — mode select stays on plain fb_draw_text, not a text block. */
 static void mode_text(int x, int y, const char* s, uint16_t color, uint8_t size)
 {
     fb_text_style_t st = fb_text_style(ft_AVR_classic_6x8, color);

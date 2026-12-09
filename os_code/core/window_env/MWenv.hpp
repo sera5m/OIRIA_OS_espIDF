@@ -260,6 +260,15 @@ public:
        call a setter that does) to get repainted. */
 
     void SetText(const char* newText);
+    /* Binds a text block to this window (one UI_W_TEXT, or a child of root).
+       The block is copied. Tags in the old content string are not used. */
+    esp_err_t SetBlock(const uint8_t* blob, size_t len);
+    /* Parses OML and installs one text widget, or one paragraph child per
+       <p>. Copies the blocks. Does not bind slots: use fb_oml_parse when
+       the slot ids are needed, then text_node_bind on the widget node. */
+    esp_err_t SetOml(const char* src, size_t len);
+    /* Widget callback: a rect in window-local pixels needs a repaint. */
+    void note_widget_damage(int x, int y, int w, int h);
     void SetText(std::string_view text);
     void SetText(const std::string& newText);
     void SetText(const stdpsram::String& newText);
@@ -345,6 +354,7 @@ private:
     WenvComposeLayer begin_frame(bool force);
     void paint();
     void end_frame();
+    ui_widget_t* ensure_text_widget();
     /* Paints every pixel of its rect: opaque cover for the compositor.
        WIN_OPT_TRANSPARENCY and BgFillType::Transparent windows are not. */
     bool is_opaque() const;
@@ -363,6 +373,9 @@ private:
         bool tile_ok = false;             /* tiled body can be blitted */
     };
     FrameGeom frame_;
+    WenvRect content_damage_{};
+    bool content_damage_set_ = false;
+    bool use_block_ = false;
     uint16_t blink_frames_ = 0;           /* highlight dash blink, per window */
     uint16_t last_logged_x_ = 0xFFFF;     /* position-change log, per window */
     uint16_t last_logged_y_ = 0xFFFF;

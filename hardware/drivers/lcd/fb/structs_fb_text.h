@@ -46,7 +46,9 @@ typedef struct {
     uint8_t  wrap;                    /* fb_text_wrap_t, used with a box width (default FB_TEXT_WRAP_WORD) */
     int8_t   line_gap;                /* extra pixels between lines at size 1 (default 0) */
     uint8_t  icon_gap;                /* pixels after each icon at size 1 (default 1) */
-    bool     markup;                  /* read the FB_TXT_* escapes (fb_text.h) (default true) */
+    bool     markup;                  /* read the FB_TXT_* escapes (fb_text.h). Default false:
+                                        plain strings are not commands (spec 0.1 #8). */
+    uint8_t  decor;                   /* FB_FLAG_UNDERLINE | FB_FLAG_STRIKE. Bold/italic are not drawn. */
 } fb_text_style_t;
 
 #define FB_TEXT_STYLE_DEFAULT {          \
@@ -61,7 +63,8 @@ typedef struct {
     FB_TEXT_WRAP_WORD,                   \
     0,                                   \
     1,                                   \
-    true                                 \
+    false,                               \
+    0                                    \
 }
 
 /* One laid-out line. Horizontal values are font units: pixels, or

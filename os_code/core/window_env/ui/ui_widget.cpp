@@ -1,4 +1,5 @@
 #include "ui_widget.h"
+#include "ui_font.h"
 #include "ui_widgets.h"
 #include "hardware/drivers/lcd/fb/fb_draw.h"
 #include <stdlib.h>
@@ -192,6 +193,12 @@ static void draw_one(ui_widget_t* w, int sx, int sy)
         if (w->text)
             ui_label(sx + s->pad, sy + 2, w->text, s, w->font);
         break;
+    case UI_W_TEXT:
+        if (w->node)
+            text_node_draw(w->node, sx, sy, w->w, w->h, ui_font(w->font), s, w->align);
+        else if (w->text)
+            ui_label(sx, sy, w->text, s, w->font);
+        break;
     case UI_W_LIST: {
         int row_h = 14;
         int n = (int)w->maxv;
@@ -224,7 +231,14 @@ void ui_w_draw(ui_widget_t* w, int ox, int oy)
     if (!w || !w->visible) return;
     int sx = ox + w->x;
     int sy = oy + w->y;
+    /* Skip a widget that sits fully outside the clip. Children are inside it. */
+    fb_clip_t clip = fb_clip_get();
+    if (clip.x0 <= clip.x1 && clip.y0 <= clip.y1) {
+        if (sx + w->w <= clip.x0 || sy + w->h <= clip.y0 || sx > clip.x1 || sy > clip.y1)
+            return;
+    }
     draw_one(w, sx, sy);
+    w->dirty = false;
     for (ui_widget_t* c = w->first_child; c; c = c->next)
         ui_w_draw(c, sx, sy);
 }
@@ -246,6 +260,8 @@ int ui_w_list_get(const ui_widget_t* list)
 void ui_w_free(ui_widget_t* w)
 {
     if (!w) return;
+    text_node_free(w->node);
+    w->node = nullptr;
     ui_widget_t* c = w->first_child;
     while (c) {
         ui_widget_t* n = c->next;
@@ -272,4 +288,81 @@ static ui_widget_t* hit_rec(ui_widget_t* w, int sx, int sy, int ox, int oy)
 ui_widget_t* ui_w_hit(ui_widget_t* root, int sx, int sy)
 {
     return hit_rec(root, sx, sy, 0, 0);
+}
+
+ui_widget_t* ui_w_text(ui_widget_t* parent, int w, int h)
+{
+    ui_widget_t* t = ui_w_create(UI_W_TEXT, parent);
+    if (!t) return nullptr;
+    t->w = (int16_t)w;
+    t->h = (int16_t)h;
+    t->node = text_node_create();
+    t->align = 0;
+    return t;
+}
+
+ui_widget_t* ui_w_paragraph(ui_widget_t* text, uint8_t align)
+{
+    if (!text) return nullptr;
+    int lh = fb_font_line_h(ui_font(text->font));
+    if (lh < 1) lh = 8; /* UI_FONT_8 when the font handle is empty */
+    ui_widget_t* p = ui_w_text(text, text->w > 0 ? text->w : 1, lh);
+    if (!p) return nullptr;
+    if (align > 2) align = 0;
+    p->align = align;
+    return p;
+}
+
+void ui_w_set_owner(ui_widget_t* root, void* owner,
+                    void (*on_damage)(void* owner, int x, int y, int w, int h))
+{
+    if (!root) return;
+    while (root->parent) root = root->parent;
+    root->owner = owner;
+    root->on_damage = on_damage;
+}
+
+void ui_w_invalidate(ui_widget_t* w, int x, int y, int wdt, int h)
+{
+    if (!w) return;
+    w->dirty = true;
+    int ax = x, ay = y;
+    for (ui_widget_t* p = w; p; p = p->parent) {
+        ax += p->x;
+        ay += p->y;
+    }
+    ui_widget_t* root = w;
+    while (root->parent) root = root->parent;
+    root->dirty = true;
+    if (root->on_damage) root->on_damage(root->owner, ax, ay, wdt, h);
+}
+
+void ui_w_poll(ui_widget_t* w, uint32_t now_ms)
+{
+    if (!w) return;
+    if (w->node) {
+        int changed = 0;
+        text_node_poll(w->node, now_ms, &changed);
+        if (changed) ui_w_invalidate(w, 0, 0, w->w, w->h);
+    }
+    for (ui_widget_t* c = w->first_child; c; c = c->next)
+        ui_w_poll(c, now_ms);
+}
+
+void ui_w_layout_paragraphs(ui_widget_t* text)
+{
+    if (!text) return;
+    int y = 0;
+    int line_h = fb_font_line_h(ui_font(text->font));
+    if (line_h < 1) line_h = 8;
+    int above = text->style.para_above;
+    int below = text->style.para_below_half ? line_h / 2 : text->style.para_below;
+    for (ui_widget_t* c = text->first_child; c; c = c->next) {
+        if (!c->visible || c->type != UI_W_TEXT) continue;
+        y += above;
+        c->x = 0;
+        c->y = (int16_t)y;
+        if (text->w > 0) c->w = text->w;
+        y += c->h + below;
+    }
 }

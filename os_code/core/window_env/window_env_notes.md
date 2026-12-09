@@ -211,3 +211,20 @@ Changes:
 Why: the old 11-argument `fb_draw_text` is removed.
 
 Verification: clang syntax check with the stub headers, no new errors against the previous commit. Not built with ESP-IDF, not run on hardware.
+
+
+December 08, 2026, 21:25 CST
+
+Goal: windows draw text from a block, and a slot change dirties that slot's box instead of the whole window.
+
+Changes:
+- ui_style_t gained dim, ok, warn, error, accent2, bg2, and paragraph spacing. ui_style_role_t grew with them. ui_style_text_color maps the block's style ids.
+- UI_W_TEXT holds a text_node. Paragraphs are child UI_W_TEXT widgets (ui_w_paragraph, ui_w_layout_paragraphs). The tree was not replaced.
+- Widgets outside the clip are skipped. A dirty widget reports a rect; Window::note_widget_damage unions it. WenvComposeLayer.damage is that rect in screen space. Empty damage still means the whole window.
+- begin_frame polls bound slots. A push (text_node_set_slot) wins the next poll. A newline in a non-multiline slot is a space.
+- Window::SetBlock and Window::SetOml install the block and skip the old tag paint. SetOml does not bind pointers; the caller uses the slot ids from fb_oml_parse or from oml.sh.
+- Toolbar and boot call sites are marked TODO: unfuck this and stay on plain fb_draw_text.
+
+Why: section 0.1. The old content string is still the path for windows that have not called SetBlock. <| in that string is drawn as text.
+
+Verification: the block and OML host tests pass. MWenv.cpp was not syntax-checked against the IDF headers in this change. Not built with ESP-IDF. Not run on hardware.

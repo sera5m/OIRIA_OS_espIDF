@@ -11,6 +11,8 @@
 #include "hardware/wiring/wiring.h"
 #include "os_code/core/window_env/icons/adafruit_icons.h"   // epd_bmp_wifi_full, epd_bmp_bat_full (toolbar icons)
 #include "os_code/core/window_env/icons/icon_draw.h"         // icon_draw_1bit (Toolbar::DrawToolBar)
+#include "hardware/drivers/lcd/fb/fb_oml.h"
+#include "hardware/drivers/lcd/fb/fb_block.h"
 
 static const char *TAG = "MWenv";
 
@@ -243,6 +245,7 @@ void Window::set_position(uint16_t x, uint16_t y, bool interpolate) {
     // (animate movement over several frames)
     
     dirty = true;
+    content_damage_set_ = false;   /* a move repaints the whole window */
     ESP_LOGI(TAG, "Window moved to (%d, %d)", x, y);
     //gotta clear the screen now, it's ass and leaves shit left on the screen all fucking over
     // Only the exposed part (old rect minus new rect) gets the background
@@ -458,95 +461,19 @@ uint16_t safe_parse_color(std::string_view str, uint16_t default_val) {
 
 stdpsram::Vector<TextChunk> Window::tokenize(const stdpsram::String& input)
 {
+    /* <|...|> is not a command. One plain run, so a file name cannot recolor
+       the rest of the window (spec 0.1 #8). The bytes are drawn as written. */
     stdpsram::Vector<TextChunk> chunks;
     if (input.empty()) return chunks;
-
-    const char* data = input.c_str();
-    const size_t len = input.length();
-    chunks.reserve(std::max<size_t>(8, len / 16));
-
-    size_t i = 0;
-    size_t run_start = 0;
-
-    auto flush_run = [&](size_t end) {
-        if (end > run_start) {
-            PlainTextRef ref{
-                static_cast<uint32_t>(run_start),
-                static_cast<uint32_t>(end - run_start)
-            };
-            chunks.emplace_back(ref);
-        }
-    };
-
-    while (i < len) {
-        if (!(data[i] == '<' && (i + 1) < len && data[i + 1] == '|')) {
-            ++i;
-            continue;
-        }
-
-        flush_run(i);
-
-        size_t end = i + 2;
-        while (end + 1 < len && !(data[end] == '|' && data[end + 1] == '>'))
-            ++end;
-
-        if (end + 1 >= len) {
-            run_start = i;   // unclosed tag → rest is plain
-            break;
-        }
-
-        const size_t inside_off = i + 2;
-        const size_t inside_len = end - inside_off;
-        i = end + 2;
-        run_start = i;
-
-        if (inside_len == 0) continue;
-
-        std::string_view inside(data + inside_off, inside_len);
-
-        if (inside_len <= 2) {
-            bool is_off = (inside_len == 2 && inside[0] == '/');
-            char first  = is_off ? inside[1] : inside[0];
-            switch (first) {
-                case 'n': if (!is_off) chunks.emplace_back(TagType::LineBreak); break;
-                case 'u': chunks.emplace_back(is_off ? TagType::UnderlineOff : TagType::UnderlineToggle); break;
-                case 's': chunks.emplace_back(is_off ? TagType::StrikethroughOff : TagType::StrikethroughToggle); break;
-                case 'b': chunks.emplace_back(is_off ? TagType::BoldOff : TagType::BoldToggle); break;
-                case 'i': chunks.emplace_back(is_off ? TagType::ItalicOff : TagType::ItalicToggle); break;
-                default: break;
-            }
-            continue;
-        }
-
-        if (inside.starts_with("size=")) {
-            int sz = safe_parse_int(inside.substr(5), 1);
-            if (sz >= 1 && sz <= 16)
-                chunks.emplace_back(TagType::SizeChange, SizeTag{static_cast<uint8_t>(sz)});
-        }
-        else if (inside.starts_with("color=")) {
-            chunks.emplace_back(TagType::ColorChange,
-                ColorTag{safe_parse_color(inside.substr(6))});
-        }
-        else if (inside.starts_with("hl=")) {
-            chunks.emplace_back(TagType::HighlightChange,
-                HighlighterTag{safe_parse_color(inside.substr(3), 0xFFFF), true});
-        }
-        else if (inside.starts_with("pos=")) {
-            size_t comma = inside.find(',', 4);
-            if (comma != std::string_view::npos) {
-                chunks.emplace_back(TagType::PosChange, PosTag{
-                    (int16_t)safe_parse_int(inside.substr(4, comma - 4)),
-                    (int16_t)safe_parse_int(inside.substr(comma + 1))
-                });
-            }
-        }
-    }
-
-    flush_run(len);
+    PlainTextRef ref{0, static_cast<uint32_t>(input.length())};
+    chunks.emplace_back(ref);
     return chunks;
 }
 
-
+stdpsram::Vector<TextChunk> Window::tokenize(const std::string& input)
+{
+    return tokenize(stdpsram::String(input.begin(), input.end()));
+}
 
 
 // ──────────────────────────────────────────────
@@ -713,11 +640,13 @@ WenvComposeLayer Window::begin_frame(bool force) {
     //  ensure any position changes actually fuckin propogate
     // (per window now: the statics were shared by every window, so with two
     //  windows this logged a "position change" on every call)
-    if (last_logged_x_ != wi_sizing.Xpos || last_logged_y_ != wi_sizing.Ypos) {
+    const bool moved = (last_logged_x_ != wi_sizing.Xpos || last_logged_y_ != wi_sizing.Ypos);
+    if (moved) {
         ESP_LOGI(TAG, "Window '%s' position changed from (%d,%d) to (%d,%d)",
                  Currentcfg.name, last_logged_x_, last_logged_y_, wi_sizing.Xpos, wi_sizing.Ypos);
         last_logged_x_ = wi_sizing.Xpos;
         last_logged_y_ = wi_sizing.Ypos;
+        content_damage_set_ = false;
     }
 
     calculateLogicalDimensions();
@@ -746,11 +675,24 @@ WenvComposeLayer Window::begin_frame(bool force) {
         }
     }
 
+    if (root)
+        ui_w_poll(root, (uint32_t)(esp_timer_get_time() / 1000));
+
     WenvComposeLayer layer;
     layer.rect   = WenvRect{(int16_t)frame_.x, (int16_t)frame_.y, (int16_t)frame_.w, (int16_t)frame_.h};
     layer.opaque = is_opaque();
     layer.halted = halted;
     layer.redraw = frame_.redraw;
+    /* Empty damage means the whole rect. A slot tick sets just its box. */
+    if (frame_.redraw && content_damage_set_ && !moved && !force &&
+        !window_highlighted && !content_dirty && !enable_refresh_override.load()) {
+        layer.damage = WenvRect{
+            (int16_t)(frame_.x + content_damage_.x),
+            (int16_t)(frame_.y + content_damage_.y),
+            content_damage_.w,
+            content_damage_.h};
+    }
+    content_damage_set_ = false;
     return layer;
 }
 
@@ -799,6 +741,7 @@ void Window::paint_body() {
 }
 
 void Window::paint_text() {
+    if (use_block_) return;   /* the widget tree draws the block */
     const int physX = frame_.x, physY = frame_.y;
     const int rot = frame_.rot, rawW = frame_.rawW, rawH = frame_.rawH;
 
@@ -1459,6 +1402,7 @@ void WindowManager::SetToolbarText(const char* text) {
 
 
 void WindowManager::DrawToolBar() {
+    /* TODO: unfuck this — toolbar stays on plain text, not a text block. */
     Lock guard(*this);
     if (!m_toolbarConfig.showToolbar || !toolbar_win_) return;
     toolbar_win_->dirty = true;
@@ -2432,6 +2376,7 @@ void Toolbar::set_items(toolbar_items_t items)
 
 void Toolbar::DrawToolBar()
 {
+    /* TODO: unfuck this — toolbar stays on plain text, not a text block. */
     if (root) ui_w_draw(root, wi_sizing.Xpos, wi_sizing.Ypos);
     /* Registered status icons, 16x16, left to right. */
     int x = wi_sizing.Xpos + 2;
@@ -2478,4 +2423,148 @@ void WindowManager::raise_to_front(std::shared_ptr<Window> win)
         }
     }
     SortWindowsByLayer();
+}
+
+
+static void window_on_widget_damage(void* owner, int x, int y, int w, int h)
+{
+    if (owner) static_cast<Window*>(owner)->note_widget_damage(x, y, w, h);
+}
+
+void Window::note_widget_damage(int x, int y, int w, int h)
+{
+    if (w <= 0 || h <= 0) return;
+    WenvRect r{(int16_t)x, (int16_t)y, (int16_t)w, (int16_t)h};
+    if (content_damage_set_) content_damage_ = wenv_rect_union(content_damage_, r);
+    else {
+        content_damage_ = r;
+        content_damage_set_ = true;
+    }
+    dirty = true;
+}
+
+ui_widget_t* Window::ensure_text_widget()
+{
+    if (root && root->type == UI_W_TEXT) return root;
+    if (root) {
+        for (ui_widget_t* c = root->first_child; c; c = c->next) {
+            if (c->type == UI_W_TEXT) return c;
+        }
+        return ui_w_text(root, wi_sizing.Width, wi_sizing.Height);
+    }
+    root = ui_w_text(nullptr, wi_sizing.Width, wi_sizing.Height);
+    return root;
+}
+
+static void free_para_children(ui_widget_t* t)
+{
+    if (!t) return;
+    ui_widget_t** link = &t->first_child;
+    while (*link) {
+        ui_widget_t* c = *link;
+        if (c->type == UI_W_TEXT) {
+            *link = c->next;
+            c->next = nullptr;
+            ui_w_free(c);
+        } else {
+            link = &c->next;
+        }
+    }
+}
+
+static int block_lines(const uint8_t* blob, size_t len)
+{
+    fb_block_cursor_t c;
+    if (fb_block_open(&c, blob, len) != ESP_OK) return 1;
+    int lines = 1;
+    fb_block_seg_t s;
+    for (;;) {
+        esp_err_t e = fb_block_next(&c, &s);
+        if (e != ESP_OK) break;
+        if (s.is_text) {
+            for (uint16_t i = 0; i < s.text_len; ++i)
+                if (s.text[i] == '\n') lines++;
+        } else if (s.op == FB_OP_BREAK) {
+            lines++;
+        }
+    }
+    return lines < 1 ? 1 : lines;
+}
+
+esp_err_t Window::SetBlock(const uint8_t* blob, size_t len)
+{
+    ui_widget_t* text = ensure_text_widget();
+    if (!text || !text->node) return ESP_ERR_NO_MEM;
+    free_para_children(text);
+    ui_w_set_owner(root ? root : text, this, window_on_widget_damage);
+    text->style = style;
+    esp_err_t e = text_node_set_blob(text->node, blob, len);
+    if (e != ESP_OK) return e;
+    use_block_ = true;
+    dirty = true;
+    content_dirty = true;   /* first paint of a new block is the whole window */
+    return ESP_OK;
+}
+
+esp_err_t Window::SetOml(const char* src, size_t len)
+{
+    if (!src) return ESP_ERR_INVALID_ARG;
+    uint8_t* buf = (uint8_t*)heap_caps_malloc(FB_BLOCK_MAX_BYTES, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+    if (!buf) buf = (uint8_t*)malloc(FB_BLOCK_MAX_BYTES);
+    if (!buf) return ESP_ERR_NO_MEM;
+
+    fb_oml_para_t paras[FB_OML_MAX_PARAS];
+    fb_oml_slot_t slots[FB_BLOCK_MAX_SLOTS];
+    int np = 0, ns = 0, el = 0, ec = 0;
+    size_t out_len = 0;
+    esp_err_t e = fb_oml_parse(src, len, nullptr, buf, FB_BLOCK_MAX_BYTES, &out_len,
+                               paras, FB_OML_MAX_PARAS, &np,
+                               slots, FB_BLOCK_MAX_SLOTS, &ns,
+                               nullptr, &el, &ec);
+    if (e != ESP_OK) {
+        ESP_LOGE(TAG, "oml: %s at %d:%d", esp_err_to_name(e), el, ec);
+        free(buf);
+        return e;
+    }
+    ui_widget_t* text = ensure_text_widget();
+    if (!text || !text->node) {
+        free(buf);
+        return ESP_ERR_NO_MEM;
+    }
+    free_para_children(text);
+    ui_w_set_owner(root ? root : text, this, window_on_widget_damage);
+    text->style = style;
+    int line_h = fb_font_line_h(ui_font(text->font));
+    if (line_h < 1) line_h = 8;
+
+    if (np <= 1) {
+        const uint8_t* b = np == 1 ? buf + paras[0].off : buf;
+        size_t n = np == 1 ? paras[0].len : out_len;
+        e = text_node_set_blob(text->node, b, n);
+        text->align = np == 1 ? paras[0].align : 0;
+    } else {
+        text_node_free(text->node);
+        text->node = text_node_create();
+        if (!text->node) {
+            free(buf);
+            return ESP_ERR_NO_MEM;
+        }
+        for (int i = 0; i < np && e == ESP_OK; ++i) {
+            ui_widget_t* para = ui_w_paragraph(text, paras[i].align);
+            if (!para || !para->node) { e = ESP_ERR_NO_MEM; break; }
+            para->style = style;
+            para->h = (int16_t)(block_lines(buf + paras[i].off, paras[i].len) * line_h);
+            e = text_node_set_blob(para->node, buf + paras[i].off, paras[i].len);
+        }
+        ui_w_layout_paragraphs(text);
+    }
+    free(buf);
+    if (e != ESP_OK) return e;
+    for (int i = 0; i < ns; ++i) {
+        ESP_LOGI(TAG, "oml slot %s id %u para %u", slots[i].name, slots[i].id, slots[i].para);
+    }
+    use_block_ = true;
+    dirty = true;
+    content_dirty = true;
+    return ESP_OK;
 }

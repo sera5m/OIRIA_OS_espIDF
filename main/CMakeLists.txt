@@ -53,6 +53,8 @@ idf_component_register(
         "../hardware/drivers/lcd/fb/fb_text_shape.c"     # string -> items
         "../hardware/drivers/lcd/fb/fb_text_layout.c"    # items -> lines
         "../hardware/drivers/lcd/fb/fb_text_raster.c"    # glyph modes, pixels
+        "../hardware/drivers/lcd/fb/fb_block.c"          # text block codec
+        "../hardware/drivers/lcd/fb/fb_oml.cpp"          # OML parser (host and device)
         "../hardware/drivers/lcd/lcd_spi_io/lcd_spi_io.c"
         "../hardware/drivers/lcd/st7789v2/st7789v2.c"
         # SSD1351 panel driver: ported to the fb/lcd_spi_io structure, not
@@ -65,6 +67,7 @@ idf_component_register(
         "../os_code/core/window_env/ui/ui_font.c"
         "../os_code/core/window_env/ui/ui_widgets.cpp"
         "../os_code/core/window_env/ui/ui_widget.cpp"
+        "../os_code/core/window_env/text_node.cpp"
         "../os_code/middle_layer/input/touch/touch_interact.cpp"
         "../os_code/core/screenshot/screenshot.cpp"
         "../os_code/core/window_env/icons/icon_draw.cpp"

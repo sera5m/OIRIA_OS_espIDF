@@ -56,6 +56,10 @@ struct WenvComposeLayer {
     bool     opaque = false;  // paints every pixel of rect: hides what is below
     bool     halted = false;  // keeps its last pixels: covers like opaque, never paints
     bool     redraw = false;  // its content changed this frame
+    /* Window-space pixels that changed, already in screen coordinates.
+       Empty means the whole rect (spec 0.1 #10). A clock tick sets this
+       to the slot box so the rest of the window is not repainted. */
+    WenvRect damage{};
 };
 
 struct WenvComposeStats {

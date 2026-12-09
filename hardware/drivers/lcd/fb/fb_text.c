@@ -105,6 +105,17 @@ esp_err_t fb_text_draw_layout(const fb_text_layout_t* lay, int x, int y)
     esp_err_t err = ESP_OK;
     for (uint16_t i = 0; i < lay->n_lines && err == ESP_OK; ++i)
         err = draw_line(&c, lay, i);
+    /* Underline and strike. Bold (bit 2) and italic (bit 3) are ignored. */
+    if (err == ESP_OK && (st->decor & 3) && lay->units_per_px == 1) {
+        const uint16_t ink = lcd_color(st->color);
+        for (uint16_t i = 0; i < lay->n_lines; ++i) {
+            const fb_text_line_t* ln = &lay->lines[i];
+            if (st->decor & 1)
+                fbt_fill_rect(&c, fbt_line_x(lay, i), ln->top + ln->ascent - 1, ln->width, 1, ink);
+            if (st->decor & 2)
+                fbt_fill_rect(&c, fbt_line_x(lay, i), ln->top + ln->ascent / 2, ln->width, 1, ink);
+        }
+    }
     /* Whatever was drawn before an error is marked too. */
     fbt_ctx_finish(&c);
     return err;

@@ -2,11 +2,11 @@
 
 December 08, 2026, 21:10 CST
 
-Status: spec only. Nothing in this file is implemented. Owner decisions from the 2026-12-08 evening review are in section 0.1 and close section 12. Names below that section 0.1 does not change are still proposals.
+Status: block codec, theme fields, `UI_W_TEXT`, one damage rect, and the OML parser (`fb_oml`, `desktop/oml.sh`) are in the tree. Section 0.1 is the decision list. Not done: the shaper resume cursor as the page cut, and deleting `TagType` / `FB_TXT_*` (0.1 #8, step 6). `markup` defaults to false, and `Window::tokenize` does not treat `<|` as a command.
 
 Goal: one way to put rich text on a window: a binary block that carries content and formatting in separate, length-prefixed segments, an HTML-like syntax to write it, parts of it that can be swapped at run time (slots) with only the changed region redrawn, and no per-frame string building or parsing.
 
-Changes in this revision: section 0.1 records the owner's answers. Still no code.
+Changes in this revision: the decisions in section 0.1 are what the code follows. The file is still the spec; the code is the implementation note in `fb_notes.md`.
 
 Why: four problems found in the current code (section 1), and the step-2 renderer (shape / layout / raster, icon sets, subpixel) is a good base that is not used to its full extent yet.
 
@@ -43,7 +43,7 @@ These close section 12. Later sections that still say "question N" mean the row 
 | 10 | Yes: one damage rect on `WenvComposeLayer`. A clock tick must not repaint the window. |
 | 11 | Text is a widget (`UI_W_TEXT`). Do not redo the widget tree. It already has position, size, style, parent, and children. Add a dirty bit, a link from the widget to its window, and a skip when the widget is outside the clip. `Window::SetBlock` is the one-widget shortcut. No flexbox. |
 
-Bound-slot sketch (proposal, not implemented):
+Bound slots are `text_node_bind` (the sketch below). A period that is a multiple of 1000 ms lines up with the caller's clock. Phasing that to the RTC second is still a TODO in `text_node.h`.
 
 ```c
 typedef enum { FB_SLOT_U32, FB_SLOT_I32, FB_SLOT_F32 } fb_slot_scalar_t;

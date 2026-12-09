@@ -37,6 +37,7 @@ void boot_ui_begin(void)
 }
 
 /* One boot-log line: the 6x8 font on C_BG blocks. */
+/* TODO: unfuck this — boot stays on plain fb_draw_text, not a text block. */
 static void boot_text(int x, int y, const char* s, uint16_t color, uint8_t size)
 {
     fb_text_style_t st = fb_text_style(ft_AVR_classic_6x8, color);

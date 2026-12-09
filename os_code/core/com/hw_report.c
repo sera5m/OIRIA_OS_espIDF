@@ -12,6 +12,7 @@
 static const char* TAG = "hw";
 
 /* One report line: the 6x8 font, no background. */
+/* TODO: unfuck this — boot report stays on plain fb_draw_text, not a text block. */
 static void report_line(int y, const char* s, uint16_t color)
 {
     const fb_text_style_t st = fb_text_style(ft_AVR_classic_6x8, color);

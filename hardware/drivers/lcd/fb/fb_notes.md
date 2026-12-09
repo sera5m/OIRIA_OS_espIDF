@@ -19,7 +19,9 @@ Goal: split the old single-file ST7789V2 driver into a generic framebuffer layer
 | `fb_text_layout.c` | items to lines: wrap, line metrics, alignment |
 | `fb_text_raster.c` | draw context, glyph modes, clip/dirty bookkeeping |
 | `fb_text_internal.h` | what the four text files share (not for other code) |
-| `text_markup_spec.md` | spec (not implemented): text blocks, slots, OML, live updates |
+| `text_markup_spec.md` | text block spec. Section 0.1 is implemented in the codec, the widget, and `fb_oml`; see the note below |
+| `fb_block.c/.h`, `enums_fb_block.h`, `structs_fb_block.h` | text block codec (validator, cursor, builder) |
+| `fb_oml.cpp/.h` | OML parser, host and device. `desktop/oml.sh` runs it |
 | `lcd_color.h/.c` | host order to framebuffer order (`lcd_color`, `lcd_swap_buffer`) |
 | `t_shapes.h` | shape list for `Canvas` |
 | `host_test/` | host unit test with stub IDF headers |
@@ -185,3 +187,23 @@ Changes:
 Why: the user wants the driver to say what the panel is; the CRT has no color stripes.
 
 Verification: `blitmap/host_test/test_blitmap_host.c` now tests RGB, BGR and NONE for the micro font (golden, all angles, sizes 1-3, clip box and mask), and has a hand-built 4-subpixel glyph checked against absolute stripe positions from the left screen edge, on a gray background with magenta ink (checks that only the stripe's channel changes), plus measuring and an unknown order value. 4555 checks pass under ASan/UBSan with the byte swap on and off. Mutations caught: BGR table equal to RGB, order ignored, NONE drawing stripes, 180 origin off by 2 stripes, OR instead of replacing the stripe, size ignored. Not built with ESP-IDF, not run on hardware.
+
+
+December 08, 2026, 21:25 CST
+
+Goal: apply the text decisions in section 0.1 of text_markup_spec.md. Blocks, theme colors, paragraphs, bound slots, one OML parser, and a damage rect. Not a second widget tree.
+
+Changes:
+- fb_block.c/.h, enums_fb_block.h, structs_fb_block.h: CBOR-subset block, validator, cursor, builder. Host test host_test/test_fb_block.c.
+- fb_text_style_t.markup defaults to false. decor draws underline and strike only. Bold and italic are not drawn.
+- fb_oml.cpp/.h: one C++ parser for host and device (std::variant for attribute values). desktop/oml.sh builds that parser and writes oml_NAME.c/.h. No Python grammar.
+- Paragraphs are separate blocks. Spacing stays on ui_style_t (para_above, para_below, para_below_half).
+
+Why: commands must not live in the same bytes as the text, and a clock tick must not rebuild or repaint a whole window.
+
+Not done, on purpose:
+- TagType, Tstate, and FB_TXT_* are still in the tree. tokenize no longer treats <| as a command, and markup defaults to false, so plain strings are not commands. Deleting the escape decoder is step 6; the blitmap host test still turns markup on to check that decoder.
+- The text node walks the block and draws the visible lines. It does not yet keep a shaper resume cursor, and it does not wrap to the box width. wrap is parsed onto fb_oml_doc_t and not applied.
+- Bound periods that are multiples of 1000 ms align to the caller clock. The RTC second is a TODO in text_node.h.
+
+Verification: test_fb_block.c and test_fb_oml.cpp pass under ASan/UBSan (commands in the file headers). desktop/oml.sh compiled a sample. Not built with ESP-IDF. Not run on hardware.

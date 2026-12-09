@@ -166,7 +166,10 @@ esp_err_t WenvCompositor::plan(const WenvComposeLayer* layers, size_t n_layers,
         for (size_t i = 0; i < n_layers; ++i) {
             const WenvComposeLayer& L = layers[i];
             if (!L.redraw || L.halted) continue;
-            const WenvRect r = wenv_rect_intersect(L.rect, screen);
+            WenvRect area = L.rect;
+            if (!wenv_rect_empty(L.damage))
+                area = wenv_rect_intersect(L.rect, L.damage);
+            const WenvRect r = wenv_rect_intersect(area, screen);
             if (!wenv_rect_empty(r)) damage_visible((uint8_t)i, r);
         }
     }

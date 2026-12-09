@@ -210,6 +210,7 @@ sdmmc_card_t *card = nullptr;
     // -----------------------------
     fb_clear(0x0000);
 
+    /* TODO: unfuck this — boot stays on plain fb_draw_text, not a text block. */
     fb_text_style_t title = fb_text_style(ft_AVR_classic_6x8, 0xF00F);
     title.angle = FB_TEXT_ANGLE_90;
     title.size = 2;

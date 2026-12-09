@@ -3,6 +3,7 @@
 #include <stdbool.h>
 #include "ui_style.h"
 #include "ui_font.h"
+#include "os_code/core/window_env/text_node.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -19,7 +20,8 @@ typedef enum {
     UI_W_ARC,
     UI_W_SPARK,
     UI_W_TITLE,     // name bar at top of a window
-    UI_W_LIST       // vertical list; selection is an index
+    UI_W_LIST,      // vertical list; selection is an index
+    UI_W_TEXT       // one text block, or one paragraph of a parent text node
 } ui_wtype_t;
 
 typedef struct ui_widget ui_widget_t;
@@ -37,6 +39,11 @@ struct ui_widget {
     uint16_t     id;          /* stable id for hit compare */
     bool         focused;
     bool         visible;
+    bool         dirty;          /* content changed since the last paint */
+    uint8_t      align;          /* 0 left, 1 center, 2 right (paragraphs) */
+    void*        owner;          /* window, set on the root */
+    void (*on_damage)(void* owner, int x, int y, int w, int h);
+    text_node_t* node;           /* UI_W_TEXT only; owned */
     ui_widget_t* parent;
     ui_widget_t* first_child;
     ui_widget_t* next;
@@ -53,6 +60,19 @@ ui_widget_t* ui_w_button(ui_widget_t* parent, const char* text);
 ui_widget_t* ui_w_arc(ui_widget_t* parent, int value, int max, int r);
 ui_widget_t* ui_w_title(ui_widget_t* parent, const char* name);
 ui_widget_t* ui_w_list(ui_widget_t* parent, int count);
+/* Text node. w/h are the page box. Paragraphs are child UI_W_TEXT widgets. */
+ui_widget_t* ui_w_text(ui_widget_t* parent, int w, int h);
+ui_widget_t* ui_w_paragraph(ui_widget_t* text, uint8_t align);
+
+/* Root records who to tell when a widget changes. */
+void ui_w_set_owner(ui_widget_t* root, void* owner,
+                    void (*on_damage)(void* owner, int x, int y, int w, int h));
+/* Marks dirty and reports a rect in root-local coordinates. Any task. */
+void ui_w_invalidate(ui_widget_t* w, int x, int y, int wdt, int h);
+/* Reads bound slots. now_ms is the caller's clock. */
+void ui_w_poll(ui_widget_t* w, uint32_t now_ms);
+/* Lays UI_W_TEXT children with the style's paragraph spacing. */
+void ui_w_layout_paragraphs(ui_widget_t* text);
 
 // Attach an already-created widget under parent.
 void ui_w_add(ui_widget_t* parent, ui_widget_t* child);
