@@ -7,9 +7,33 @@
 #include "hardware/drivers/lcd/fonts/font_avr_classics.h"
 #include "hardware/drivers/lcd/fb/fb_draw.h"
 #include "hardware/drivers/lcd/fb/fb_draw_ptext.hpp"
+#include "ui/ui_widgets.h"
+#include "ui/ui_style.h"
 #include <string.h>
+#include <stdlib.h>
 
 static const char* TAG = "Canvas";
+
+/* Slider value/max, or a field's line. Owned by the canvas. */
+struct CanvasCtrl {
+    int16_t value;
+    int16_t maxv;
+    uint8_t focused;
+    char    text[32];
+};
+
+static CanvasCtrl* ctrl_new(int value, int max, const char* text)
+{
+    CanvasCtrl* c = (CanvasCtrl*)calloc(1, sizeof(CanvasCtrl));
+    if (!c) return nullptr;
+    c->value = (int16_t)value;
+    c->maxv = (int16_t)(max > 0 ? max : 1);
+    if (text) {
+        strncpy(c->text, text, 31);
+        c->text[31] = 0;
+    }
+    return c;
+}
 
 // ---------------------------------------------------------------------------
 // Construction / destruction
@@ -51,6 +75,15 @@ Canvas::Canvas(const CanvasCfg& cfg)
 }
 
 Canvas::~Canvas() {
+    if (m_shapeBuffer && m_shapeBuffer->shapes) {
+        for (uint16_t i = 0; i < m_shapeBuffer->count; i++) {
+            fb_shape_t* s = &m_shapeBuffer->shapes[i];
+            if (s->type == SHAPE_SLIDER || s->type == SHAPE_FIELD) {
+                free(s->data);
+                s->data = nullptr;
+            }
+        }
+    }
     if (m_shapeBuffer) {
         fb_shapes_free(m_shapeBuffer);
         heap_caps_free(m_shapeBuffer);
@@ -153,6 +186,27 @@ void Canvas::Draw() {
                                          txt, strlen(txt), &st);
                     }
                     break;
+
+                case SHAPE_SLIDER: {
+                    ui_style_t st = ui_style_dark();
+                    st.accent = shape->color;
+                    CanvasCtrl* c = (CanvasCtrl*)shape->data;
+                    int v = c ? c->value : 0;
+                    int m = c && c->maxv ? c->maxv : 1;
+                    ui_slider(screenBounds.x, screenBounds.y,
+                              screenBounds.w, screenBounds.h, v, m, &st);
+                    break;
+                }
+
+                case SHAPE_FIELD: {
+                    ui_style_t st = ui_style_dark();
+                    st.fg = shape->color;
+                    CanvasCtrl* c = (CanvasCtrl*)shape->data;
+                    ui_field(screenBounds.x, screenBounds.y,
+                             screenBounds.w, screenBounds.h,
+                             c ? c->text : "", c && c->focused, &st, UI_FONT_8);
+                    break;
+                }
 
                 default:
                     break;
@@ -330,4 +384,83 @@ const InputZone* Canvas::GetZone(int index) const
 {
     if (index < 0 || index >= m_zone_n) return nullptr;
     return &m_zones[index];
+}
+
+fb_shape_t* Canvas::AddSlider(s_bounds_16u bounds, int value, int max,
+                              uint16_t color, uint8_t layer)
+{
+    fb_shape_t* s = AddShape(SHAPE_SLIDER, bounds, color, layer);
+    if (!s) return nullptr;
+    s->data = ctrl_new(value, max, nullptr);
+    if (!s->data) return nullptr;
+    return s;
+}
+
+fb_shape_t* Canvas::AddField(s_bounds_16u bounds, const char* text,
+                             uint16_t color, uint8_t layer)
+{
+    fb_shape_t* s = AddShape(SHAPE_FIELD, bounds, color, layer);
+    if (!s) return nullptr;
+    s->data = ctrl_new(0, 1, text);
+    if (!s->data) return nullptr;
+    return s;
+}
+
+int Canvas::ControlPoint(int lx, int ly, int press)
+{
+    if (!m_shapeBuffer || !m_shapeBuffer->shapes) return 0;
+    for (int i = (int)m_shapeBuffer->count - 1; i >= 0; --i) {
+        fb_shape_t* s = &m_shapeBuffer->shapes[i];
+        if (!s->shown) continue;
+        if (s->type != SHAPE_SLIDER && s->type != SHAPE_FIELD) continue;
+        if (lx < s->bounds.x || ly < s->bounds.y) continue;
+        if (lx >= s->bounds.x + s->bounds.w || ly >= s->bounds.y + s->bounds.h) continue;
+        CanvasCtrl* c = (CanvasCtrl*)s->data;
+        if (!c) return 1;
+        if (s->type == SHAPE_SLIDER) {
+            int span = s->bounds.w > 1 ? s->bounds.w - 1 : 1;
+            int local = lx - s->bounds.x;
+            if (local < 0) local = 0;
+            if (local > span) local = span;
+            int max = c->maxv > 0 ? c->maxv : 1;
+            c->value = (int16_t)((int32_t)local * max / span);
+        } else if (press) {
+            for (uint16_t k = 0; k < m_shapeBuffer->count; k++) {
+                fb_shape_t* o = &m_shapeBuffer->shapes[k];
+                if (o->type != SHAPE_FIELD || !o->data) continue;
+                ((CanvasCtrl*)o->data)->focused = 0;
+            }
+            c->focused = 1;
+        } else {
+            return 0;
+        }
+        m_dirty = true;
+        if (m_parentWindow) m_parentWindow->dirty = true;
+        return 1;
+    }
+    return 0;
+}
+
+int Canvas::FieldPutc(int ch)
+{
+    if (!m_shapeBuffer || !m_shapeBuffer->shapes) return 0;
+    for (uint16_t i = 0; i < m_shapeBuffer->count; i++) {
+        fb_shape_t* s = &m_shapeBuffer->shapes[i];
+        if (s->type != SHAPE_FIELD || !s->data) continue;
+        CanvasCtrl* c = (CanvasCtrl*)s->data;
+        if (!c->focused) continue;
+        size_t n = strlen(c->text);
+        if (ch == 8 || ch == 127) {
+            if (n) c->text[n - 1] = 0;
+        } else if (ch >= 32 && ch < 127 && n < 31) {
+            c->text[n] = (char)ch;
+            c->text[n + 1] = 0;
+        } else {
+            return 0;
+        }
+        m_dirty = true;
+        if (m_parentWindow) m_parentWindow->dirty = true;
+        return 1;
+    }
+    return 0;
 }

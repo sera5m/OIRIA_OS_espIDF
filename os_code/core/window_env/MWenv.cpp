@@ -2310,7 +2310,49 @@ void WindowManager::focus_widget(const std::shared_ptr<Window>& win, uint16_t id
     Lock guard(*this);
     if (!win || !id || !win->root) return;
     ui_widget_t* el = ui_w_find(win->root, id);
-    if (el) el->focused = true;
+    if (el) ui_w_set_focus(win->root, el);
+}
+
+int WindowManager::pointer_control(int sx, int sy, int press)
+{
+    Lock guard(*this);
+    auto win = window_at(sx, sy);
+    if (!win || !win->root) return 0;
+    int ox = 0, oy = 0, ww = 0, wh = 0;
+    win->get_physical_bounds(ox, oy, ww, wh);
+    ui_widget_t* el = ui_w_hit(win->root, sx - ox, sy - oy);
+    if (!el) return 0;
+    if (el->type == UI_W_SLIDER) {
+        int ax = 0;
+        for (ui_widget_t* p = el; p; p = p->parent) ax += p->x;
+        ui_w_slider_set_x(el, (sx - ox) - ax);
+        ui_w_invalidate(el, 0, 0, el->w, el->h);
+        return 1;
+    }
+    if (el->type == UI_W_FIELD && press) {
+        ui_w_set_focus(win->root, el);
+        ui_w_invalidate(el, 0, 0, el->w, el->h);
+        return 1;
+    }
+    return 0;
+}
+
+int WindowManager::field_putc(int ch)
+{
+    Lock guard(*this);
+    for (auto& win : windows) {
+        if (!win) continue;
+        if (win->root) {
+            ui_widget_t* f = ui_w_focused_field(win->root);
+            if (f) {
+                if (!ui_w_field_putc(f, ch)) return 0;
+                ui_w_invalidate(f, 0, 0, f->w, f->h);
+                return 1;
+            }
+        }
+        if (win->GetCanvas() && win->GetCanvas()->FieldPutc(ch)) return 1;
+    }
+    return 0;
 }
 
 void WindowManager::raise_to_front(std::shared_ptr<Window> win)

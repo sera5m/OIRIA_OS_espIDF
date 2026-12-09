@@ -83,6 +83,20 @@ void touch_interact_point(int16_t x, int16_t y, int down)
         return;
     }
 
+    /* A slider or a field takes the point before a tap selects anything. */
+    int took = WindowManager::getInstance().pointer_control(x, y, 1);
+    if (!took && win && win->GetCanvas()) {
+        int ox = 0, oy = 0, ww = 0, wh = 0;
+        win->get_physical_bounds(ox, oy, ww, wh);
+        took = win->GetCanvas()->ControlPoint(x - ox, y - oy, 1);
+    }
+    if (took) {
+        first_win = win;
+        first_id = id;
+        first_ms = t;
+        return;
+    }
+
     /* double tap on the same element */
     if (first_win && first_id && (t - first_ms) <= 500 && id && id == first_id && win == first_win) {
         if (win && win->window_highlighted) {
@@ -104,6 +118,21 @@ void touch_interact_point(int16_t x, int16_t y, int down)
     first_ms = t;
 }
 
+void touch_interact_drag(int16_t x, int16_t y)
+{
+    if (appManager::instance().is_using_onscreen_hid()) return;
+    last_ms = now_ms();
+    visible = 1;
+    px = x;
+    py = y;
+    if (WindowManager::getInstance().pointer_control(x, y, 0)) return;
+    std::shared_ptr<Window> win;
+    WindowManager::getInstance().hit_element(x, y, &win);
+    if (!win || !win->GetCanvas()) return;
+    int ox = 0, oy = 0, ww = 0, wh = 0;
+    win->get_physical_bounds(ox, oy, ww, wh);
+    win->GetCanvas()->ControlPoint(x - ox, y - oy, 0);
+}
 
 void touch_interact_gesture(int gesture, int16_t x, int16_t y)
 {

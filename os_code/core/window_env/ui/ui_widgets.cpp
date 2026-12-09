@@ -1,6 +1,7 @@
 #include "ui_widgets.h"
 #include "hardware/drivers/lcd/fb/fb_draw.h"
 #include <math.h>
+#include <string.h>
 
 #ifndef M_PI
 #define M_PI 3.141592653589
@@ -29,6 +30,43 @@ void ui_bar(int x, int y, int w, int h,
     if (fill_w > 0) {
         fb_rect(true, 0, x + 1, y + 1, fill_w, h - 2,
                 style->accent, 0);
+    }
+}
+
+void ui_slider(int x, int y, int w, int h,
+               int value, int max,
+               const ui_style_t* style)
+{
+    ui_bar(x, y, w, h, value, max, style);
+    if (!style || w <= 4 || h <= 0) return;
+    if (max <= 0) max = 1;
+    if (value < 0) value = 0;
+    if (value > max) value = max;
+    int span = w - 6;
+    if (span < 1) span = 1;
+    int tx = x + 1 + (int)((int32_t)span * value / max);
+    fb_rect(true, 0, tx, y, 4, h, style->fg, 0);
+}
+
+void ui_field(int x, int y, int w, int h,
+              const char* text, bool focused,
+              const ui_style_t* style, ui_font_size_t size)
+{
+    if (!style || w <= 0 || h <= 0) return;
+    ui_style_t s = focused ? ui_style_focus(style) : *style;
+    fb_rect(true, 1, x, y, w, h, s.bg, s.border);
+    fontdata f = ui_font(size);
+    int lh = fb_font_line_h(f);
+    if (lh < 1) lh = 8;
+    int ty = y + (h - lh) / 2;
+    if (ty < y) ty = y;
+    const char* t = text ? text : "";
+    fb_text_style_t st = fb_text_style(f, s.fg);
+    fb_draw_text(x + s.pad, ty, t, &st);
+    if (focused) {
+        int cx = x + s.pad + fb_text_width(f, 0, t, strlen(t));
+        if (cx > x + w - 2) cx = x + w - 2;
+        fb_line(cx, ty, cx, ty + lh - 1, s.fg);
     }
 }
 

@@ -437,6 +437,7 @@ void TouchDevice::update()
     int16_t x = down ? r.pt[0].x : 0;
     int16_t y = down ? r.pt[0].y : 0;
     if (down && !was_down) touch_interact_point(x, y, 1);
+    else if (down) touch_interact_drag(x, y);
     if (r.gesture != CST816_GESTURE_NONE)
         touch_interact_gesture((int)r.gesture, x, y);
     was_down = down;

@@ -74,6 +74,8 @@ const PALETTE = [
   ["label", "Label", 120, 10, "Label"],
   ["button", "Button", 80, 22, "Button"],
   ["bar", "Bar", 140, 12, ""],
+  ["slider", "Slider", 140, 14, ""],
+  ["field", "Field", 140, 16, ""],
   ["arc", "Arc", 48, 48, ""],
   ["spark", "Spark", 140, 36, "2 5 3 8 4 9"],
   ["text", "Text", 180, 48, "Text that wraps in the box."],
@@ -135,7 +137,7 @@ function esc(s) {
 }
 function wantsQuote(n) {
   return n.type === "label" || n.type === "button" || n.type === "title"
-      || n.type === "text" || n.type === "spark";
+      || n.type === "text" || n.type === "spark" || n.type === "field";
 }
 function lineOf(n, depth) {
   let s = "  ".repeat(depth) + n.type + " " + [n.x|0, n.y|0, n.w|0, n.h|0].join(" ");
@@ -488,7 +490,7 @@ function paintProps() {
   cell("y", numInput(n.y, v => { n.y = v; live(); }));
   cell("w", numInput(n.w, v => { n.w = v; live(); }));
   cell("h", numInput(n.h, v => { n.h = v; live(); }));
-  if (n.type === "bar" || n.type === "arc" || n.type === "list") {
+  if (n.type === "bar" || n.type === "arc" || n.type === "list" || n.type === "slider") {
     cell("value", numInput(n.v, v => { n.v = v; live(); }));
     cell("max", numInput(n.m, v => { n.m = Math.max(1, v); live(); }));
   }
@@ -598,13 +600,33 @@ function paintOverlay() {
 }
 function paint() { paintTree(); paintProps(); paintOverlay(); }
 
+function setSliderFromEvent(n, e) {
+  const s = scaleOf();
+  const r = $("stage").getBoundingClientRect();
+  const px = Math.round((e.clientX - r.left) / s);
+  const a = absOf(n);
+  let local = px - a.x;
+  const span = Math.max(1, (n.w | 0) - 1);
+  if (local < 0) local = 0;
+  if (local > span) local = span;
+  const max = n.m > 0 ? n.m : 1;
+  n.v = Math.round(local * max / span);
+}
 function startDrag(e, what, mode) {
   e.preventDefault();
   e.stopPropagation();
   if (tryMode) {
     if (what.kind === "node") {
       const n = byId(what.id);
-      if (n && n.type === "button") logEvent(n);
+      if (!n) return;
+      sel = n.id; selWin = n.win;
+      if (n.type === "button") logEvent(n);
+      if (n.type === "slider") {
+        drag = { kind: "value", id: n.id };
+        setSliderFromEvent(n, e);
+        schedule();
+      }
+      paint();
     }
     return;
   }
@@ -621,6 +643,11 @@ function startDrag(e, what, mode) {
   paint();
 }
 window.addEventListener("pointermove", (e) => {
+  if (drag && drag.kind === "value") {
+    const n = byId(drag.id);
+    if (n) { setSliderFromEvent(n, e); schedule(); }
+    return;
+  }
   if (!drag || tryMode) return;
   const s = scaleOf();
   const dx = Math.round((e.clientX - drag.sx) / s);
@@ -640,7 +667,27 @@ $("overlay").addEventListener("pointerdown", (e) => {
   paint();
 });
 window.addEventListener("keydown", (e) => {
-  if (e.key === "Delete" && sel != null && e.target.tagName !== "INPUT" && e.target.tagName !== "TEXTAREA") {
+  const typing = e.target.tagName === "INPUT" || e.target.tagName === "TEXTAREA";
+  if (tryMode && !typing && sel != null) {
+    const n = byId(sel);
+    if (n && n.type === "field") {
+      if (e.key === "Backspace") {
+        n.text = n.text.slice(0, -1);
+        e.preventDefault();
+        paintTree();
+        schedule();
+        return;
+      }
+      if (e.key.length === 1 && n.text.length < 31) {
+        n.text += e.key;
+        e.preventDefault();
+        paintTree();
+        schedule();
+        return;
+      }
+    }
+  }
+  if (e.key === "Delete" && sel != null && !typing) {
     removeNode(sel); paint(); schedule();
   }
 });

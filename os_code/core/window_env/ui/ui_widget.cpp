@@ -17,6 +17,11 @@ static ui_widget_t* alloc_w(ui_wtype_t type)
     w->font    = UI_FONT_8;
     w->visible = true;
     w->maxv    = 1;
+    if (type == UI_W_FIELD) {
+        char* buf = (char*)calloc(32, 1);
+        if (!buf) { free(w); return nullptr; }
+        w->text = buf;
+    }
     return w;
 }
 
@@ -69,6 +74,30 @@ ui_widget_t* ui_w_bar(ui_widget_t* parent, int value, int max)
     b->w = 100;
     b->h = 12;
     return b;
+}
+
+ui_widget_t* ui_w_slider(ui_widget_t* parent, int value, int max)
+{
+    ui_widget_t* s = ui_w_create(UI_W_SLIDER, parent);
+    if (!s) return nullptr;
+    s->value = value;
+    s->maxv  = max > 0 ? max : 1;
+    s->w = 100;
+    s->h = 14;
+    return s;
+}
+
+ui_widget_t* ui_w_field(ui_widget_t* parent, const char* text)
+{
+    ui_widget_t* f = ui_w_create(UI_W_FIELD, parent);
+    if (!f) return nullptr;
+    f->w = 120;
+    f->h = 16;
+    if (text && f->text) {
+        strncpy((char*)f->text, text, 31);
+        ((char*)f->text)[31] = 0;
+    }
+    return f;
 }
 
 ui_widget_t* ui_w_button(ui_widget_t* parent, const char* text)
@@ -178,6 +207,12 @@ static void draw_one(ui_widget_t* w, int sx, int sy)
     case UI_W_BAR:
         ui_bar(sx, sy, w->w, w->h, (int)w->value, (int)w->maxv, s);
         break;
+    case UI_W_SLIDER:
+        ui_slider(sx, sy, w->w, w->h, (int)w->value, (int)w->maxv, s);
+        break;
+    case UI_W_FIELD:
+        ui_field(sx, sy, w->w, w->h, w->text, w->focused, s, w->font);
+        break;
     case UI_W_BUTTON:
         draw_round_rect(sx, sy, w->w, w->h, s->bg, s->border, s->radius);
         if (w->text)
@@ -260,9 +295,68 @@ int ui_w_list_get(const ui_widget_t* list)
     return (int)list->value;
 }
 
+void ui_w_slider_set_x(ui_widget_t* w, int local_x)
+{
+    if (!w || w->type != UI_W_SLIDER) return;
+    int max = w->maxv > 0 ? (int)w->maxv : 1;
+    int span = w->w > 1 ? w->w - 1 : 1;
+    if (local_x < 0) local_x = 0;
+    if (local_x > span) local_x = span;
+    w->value = (int32_t)local_x * max / span;
+    w->dirty = true;
+}
+
+int ui_w_field_putc(ui_widget_t* w, int ch)
+{
+    if (!w || w->type != UI_W_FIELD || !w->text) return 0;
+    char* s = (char*)w->text;
+    size_t n = strlen(s);
+    if (ch == 8 || ch == 127) {
+        if (n) s[n - 1] = 0;
+    } else if (ch >= 32 && ch < 127 && n < 31) {
+        s[n] = (char)ch;
+        s[n + 1] = 0;
+    } else {
+        return 0;
+    }
+    w->dirty = true;
+    return 1;
+}
+
+static void clear_focus(ui_widget_t* w)
+{
+    if (!w) return;
+    w->focused = false;
+    for (ui_widget_t* c = w->first_child; c; c = c->next) clear_focus(c);
+}
+
+void ui_w_set_focus(ui_widget_t* root, ui_widget_t* w)
+{
+    clear_focus(root);
+    if (w) w->focused = true;
+}
+
+static ui_widget_t* focused_field_rec(ui_widget_t* w)
+{
+    if (!w) return nullptr;
+    if (w->type == UI_W_FIELD && w->focused) return w;
+    for (ui_widget_t* c = w->first_child; c; c = c->next) {
+        ui_widget_t* h = focused_field_rec(c);
+        if (h) return h;
+    }
+    return nullptr;
+}
+
+ui_widget_t* ui_w_focused_field(ui_widget_t* root)
+{
+    return focused_field_rec(root);
+}
+
 void ui_w_free(ui_widget_t* w)
 {
     if (!w) return;
+    if (w->type == UI_W_FIELD) free((void*)w->text);
+    w->text = nullptr;
     text_node_free(w->node);
     w->node = nullptr;
     ui_widget_t* c = w->first_child;

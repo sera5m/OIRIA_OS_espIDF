@@ -22,7 +22,9 @@ typedef enum {
     SHAPE_TRIANGLE,
     SHAPE_NGON,
     SHAPE_BITMAP,
-    SHAPE_TEXT
+    SHAPE_TEXT,
+    SHAPE_SLIDER,   // data is a canvas control: value and max
+    SHAPE_FIELD     // data is a canvas control: a short line and a caret
 } fb_shape_type;
 
 //====================

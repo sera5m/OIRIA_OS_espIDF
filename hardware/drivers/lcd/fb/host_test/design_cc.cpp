@@ -109,12 +109,14 @@ static ui_wtype_t kind_of(const std::string& s)
     if (s == "box") return UI_W_BOX;
     if (s == "label") return UI_W_LABEL;
     if (s == "bar") return UI_W_BAR;
+    if (s == "slider") return UI_W_SLIDER;
     if (s == "button") return UI_W_BUTTON;
     if (s == "arc") return UI_W_ARC;
     if (s == "spark") return UI_W_SPARK;
     if (s == "title") return UI_W_TITLE;
     if (s == "list") return UI_W_LIST;
     if (s == "text") return UI_W_TEXT;
+    if (s == "field") return UI_W_FIELD;
     return UI_W_NONE;
 }
 
@@ -377,6 +379,9 @@ int main(int argc, char** argv)
         if (have_text && (kind == UI_W_LABEL || kind == UI_W_BUTTON || kind == UI_W_TITLE)) {
             pool.push_back(text);
             w->text = pool.back().c_str();
+        } else if (kind == UI_W_FIELD && w->text) {
+            strncpy((char*)w->text, text.c_str(), 31);
+            ((char*)w->text)[31] = 0;
         } else if (kind == UI_W_TEXT && have_text) {
             set_text_block(w, text, lineno);
         } else if (kind == UI_W_SPARK && have_text) {

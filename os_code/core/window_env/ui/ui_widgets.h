@@ -15,6 +15,16 @@ void ui_bar(int x, int y, int w, int h,
             int value, int max,
             const ui_style_t* style);
 
+/* Track plus a thumb. Same value/max as a bar. */
+void ui_slider(int x, int y, int w, int h,
+               int value, int max,
+               const ui_style_t* style);
+
+/* One line in a box. focused draws the caret after the text. */
+void ui_field(int x, int y, int w, int h,
+              const char* text, bool focused,
+              const ui_style_t* style, ui_font_size_t size);
+
 void ui_button(int x, int y, int w, int h,
                const char* text, bool focused,
                const ui_style_t* style, ui_font_size_t size);

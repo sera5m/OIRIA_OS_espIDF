@@ -21,7 +21,9 @@ typedef enum {
     UI_W_SPARK,
     UI_W_TITLE,     // name bar at top of a window
     UI_W_LIST,      // vertical list; selection is an index
-    UI_W_TEXT       // one text block, or one paragraph of a parent text node
+    UI_W_TEXT,      // one text block, or one paragraph of a parent text node
+    UI_W_SLIDER,    // a bar that tracks a drag; value is 0..maxv
+    UI_W_FIELD      // one short line; the widget owns the bytes
 } ui_wtype_t;
 
 typedef struct ui_widget ui_widget_t;
@@ -56,6 +58,8 @@ ui_widget_t* ui_w_create(ui_wtype_t type, ui_widget_t* parent);
 ui_widget_t* ui_w_box(ui_widget_t* parent, int w, int h);
 ui_widget_t* ui_w_label(ui_widget_t* parent, const char* text);
 ui_widget_t* ui_w_bar(ui_widget_t* parent, int value, int max);
+ui_widget_t* ui_w_slider(ui_widget_t* parent, int value, int max);
+ui_widget_t* ui_w_field(ui_widget_t* parent, const char* text);
 ui_widget_t* ui_w_button(ui_widget_t* parent, const char* text);
 ui_widget_t* ui_w_arc(ui_widget_t* parent, int value, int max, int r);
 ui_widget_t* ui_w_title(ui_widget_t* parent, const char* name);
@@ -88,6 +92,15 @@ void ui_w_draw(ui_widget_t* w, int ox, int oy);
 // List helpers. index is clamped to [0, maxv).
 void ui_w_list_set(ui_widget_t* list, int index);
 int  ui_w_list_get(const ui_widget_t* list);
+
+/* local_x is pixels from the slider's left edge. Clamped to the width. */
+void ui_w_slider_set_x(ui_widget_t* w, int local_x);
+/* ch 8 or 127 deletes. A field holds 31 characters. Returns 1 if it took ch. */
+int  ui_w_field_putc(ui_widget_t* w, int ch);
+/* Clears focused on the tree, then sets it on w. w may be null (clear only). */
+void ui_w_set_focus(ui_widget_t* root, ui_widget_t* w);
+/* The focused field in this tree, or null. */
+ui_widget_t* ui_w_focused_field(ui_widget_t* root);
 
 // Free the tree. Safe on null.
 /* Hit test. Walks the tree, returns the deepest widget under screen x,y or null. */

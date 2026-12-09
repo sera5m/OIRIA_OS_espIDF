@@ -619,8 +619,14 @@ public:
     /* Hit test. Returns the widget id under x,y (0 = none) and the window.
        The id is used later under the lock; the widget pointer is not. */
     uint16_t hit_element(int sx, int sy, std::shared_ptr<Window>* out_win);
-    /* Sets focused on that widget. No-op if the id is gone. Holds the lock. */
+    /* Sets focused on that widget and clears it on the rest of the tree. */
     void focus_widget(const std::shared_ptr<Window>& win, uint16_t id);
+    /* Press or drag. A slider takes the x. A field takes focus on press.
+       Returns 1 if a widget took the point. Holds the lock. */
+    int pointer_control(int sx, int sy, int press);
+    /* Character to the focused field (widget, else that window's canvas).
+       8 or 127 deletes. Returns 1 if a field took it. */
+    int field_putc(int ch);
     /* Bring a window to the front. Higher layer draws later. */
     void raise_to_front(std::shared_ptr<Window> win);
     void SetToolbarText(const char* text);

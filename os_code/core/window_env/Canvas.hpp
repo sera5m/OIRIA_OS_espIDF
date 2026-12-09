@@ -99,6 +99,17 @@ public:
     int  ZoneAt(int lx, int ly) const;
     const InputZone* GetZone(int index) const;
 
+    /* Slider and field shapes. The canvas owns the control bytes. */
+    fb_shape_t* AddSlider(s_bounds_16u bounds, int value, int max,
+                          uint16_t color, uint8_t layer);
+    fb_shape_t* AddField(s_bounds_16u bounds, const char* text,
+                         uint16_t color, uint8_t layer);
+    /* Canvas-local point. A slider takes x. A field takes focus on press.
+       Returns 1 if a control took it. */
+    int ControlPoint(int lx, int ly, int press);
+    /* Character into the focused field shape. 8 or 127 deletes. */
+    int FieldPutc(int ch);
+
 
 
     // Getters
@@ -129,6 +140,10 @@ private:
     AnimWorld*         m_world = nullptr;
     AwCamera           m_cam{};
     bool               m_auto_draw_world = true;
+
+    static constexpr int kMaxZones = 16;
+    InputZone          m_zones[kMaxZones]{};
+    int                m_zone_n = 0;
 };
 
 #endif // OS_CODE_CORE_WINDOW_ENV_CANVAS_HPP_
