@@ -1,12 +1,12 @@
 # Text markup v2 (spec)
 
-December 08, 2026, 19:05 CST
+December 08, 2026, 21:10 CST
 
-Status: spec only. Nothing in this file is implemented. Names, constants and signatures below are proposals. Questions for the owner are marked **OPEN QUESTION**, and collected in section 12.
+Status: spec only. Nothing in this file is implemented. Owner decisions from the 2026-12-08 evening review are in section 0.1 and close section 12. Names below that section 0.1 does not change are still proposals.
 
 Goal: one way to put rich text on a window: a binary block that carries content and formatting in separate, length-prefixed segments, an HTML-like syntax to write it, parts of it that can be swapped at run time (slots) with only the changed region redrawn, and no per-frame string building or parsing.
 
-Changes in this commit: this file, a link from `fb_notes.md`, and an item in `ashtodo.md`. No code.
+Changes in this revision: section 0.1 records the owner's answers. Still no code.
 
 Why: four problems found in the current code (section 1), and the step-2 renderer (shape / layout / raster, icon sets, subpixel) is a good base that is not used to its full extent yet.
 
@@ -16,13 +16,48 @@ Why: four problems found in the current code (section 1), and the step-2 rendere
 |---|---|---|
 | Block format | Strict subset of CBOR (RFC 8949), definite lengths only | Own TLV with the CBOR head byte, not valid CBOR |
 | Content vs commands | Text lives only in text segments; commands are separate segments. Nothing inside a text string is ever interpreted | (none: this is the point) |
-| Run-time values | Slots: a numbered, size-capped plain-text value inside the block | Rebuild and swap the whole block |
+| Run-time values | Push slots, plus bound slots (pointer, type, format, period) (0.1 #5) | Rebuild the block every tick |
 | Where nodes live | Text node = a widget in MWenv's widget tree (`ui_widget_t`), with a window-level shortcut for "one block per window" | One block per window; or a Canvas shape |
 | Styles | Named shared styles (ids resolved against the window theme at paint time) plus inline overrides for one-offs | Inline values only |
 | Colors | RGB565, host order, `uint16_t` in the blob; names and `#rrggbb` converted at compile time | 24-bit in the blob |
-| Authoring | `.oml` files, HTML-like; one C parser used both at run time and in a host tool | Python compiler plus separate C parser |
+| Authoring | `.oml` files, HTML-like; one C++ parser on host and device (0.1 #6) | A second Python compiler |
 | Dirty region | Node reports its rect; window passes one damage rect to the compositor | Whole window (today) |
-| Old markup | `<\|..\|>` tokenizer and `FB_TXT_*` escapes removed once MWenv uses blocks (needs approval, section 12) | Keep a converter |
+| Old markup | Remove `<\|..\|>` and `FB_TXT_*` with no converter (approved, 0.1) | Keep a converter |
+
+
+## 0.1 Owner decisions (2026-12-08 evening)
+
+These close section 12. Later sections that still say "question N" mean the row here.
+
+| # | Decision |
+|---|---|
+| 1 | The name is OML, extension `.oml`, symbols `fb_oml_*`. |
+| 2 | Named text colors are real theme fields on `ui_style_t`, not derived from `fg`/`bg`. The user (and the companion) sets them. Keep the existing roles (`bg`, `fg`, `accent`, `border`, `highlight`) and add `dim`, `ok`, `warn`, `error`, plus a second accent and a panel/background tint (`accent2`, `bg2`) so a theme can recolor text and see-through panels without raw RGB565 in blocks. `ui_style_role_t` grows with the struct. |
+| 3 | Bold and italic are ignored. The flags may be stored and must not change pixels. Do not fake bold by double-drawing. Underline and strike still draw. |
+| 4 | A text node has paragraph children, the way `<p>` works. Each paragraph has its own alignment. Spacing is a style field, not a magic number: default 0 px above and half a line height below. Themes can change it. |
+| 5 | Two slot kinds. **Push:** `text_node_set_slot` for event values (a notification count). **Bound:** the slot holds a pointer, a type, a format string, and a period in ms that must be at or below the frame period. The compositor reads it when the period is due, compares with the last value, and dirties only on change. Reads are aligned 32-bit ints and floats only; anything wider uses a getter or a sequence counter so a torn write is not drawn. Time periods phase to the RTC second boundary, not to whenever the node was created. A `'\n'` in a value is one blank cell and does not break the line, unless the slot is marked multiline. The pointer must outlive the node; destroy unbinds it. |
+| 6 | One parser, C++, built for the host and for the device. `std::variant` is allowed. No second Python grammar. |
+| 7 | Long text is in scope as a scroll box of fixed-width pages. Only the page that can appear on screen is shaped and kept. E3 (resume cursor, caller-owned lines) is how a page is loaded. |
+| 8 | Remove the old markup. No converter. Apps in `_deprecated/` are notes, not callers that must keep working. Delete `Window::tokenize`, `TagType`, `Tstate`, `style.markup`, and `FB_TXT_*` in the same step as the switch (section 11 step 6). Step 0 (default `markup` to false) still lands first so plain strings cannot carry ESC commands while the block path is built. |
+| 9 | Toolbar and boot screens stay on plain `fb_draw_text` and do not get blocks yet. Mark the call sites `TODO: unfuck this`. |
+| 10 | Yes: one damage rect on `WenvComposeLayer`. A clock tick must not repaint the window. |
+| 11 | Text is a widget (`UI_W_TEXT`). Do not redo the widget tree. It already has position, size, style, parent, and children. Add a dirty bit, a link from the widget to its window, and a skip when the widget is outside the clip. `Window::SetBlock` is the one-widget shortcut. No flexbox. |
+
+Bound-slot sketch (proposal, not implemented):
+
+```c
+typedef enum { FB_SLOT_U32, FB_SLOT_I32, FB_SLOT_F32 } fb_slot_scalar_t;
+
+typedef struct {
+    const void* ptr;          /* aligned; live at least as long as the node */
+    fb_slot_scalar_t type;
+    const char* fmt;          /* e.g. "%02u"; plain, no markup */
+    uint32_t period_ms;       /* 0 = every frame; time slots phase to the RTC */
+    uint32_t last_bits;       /* last value, for the compare */
+    uint32_t next_ms;
+} fb_slot_bind_t;
+```
+
 
 ## 1. What is wrong now (from the code)
 
@@ -54,7 +89,7 @@ Changes needed in the text engine (all inside `hardware/drivers/lcd/fb/`, no new
 | E4 | Underline and strike lines drawn by the raster pass (one fill per run). | The tags exist; today they do nothing |
 | E5 | `FB_TXT_*` escapes and `style.markup` removed. | One markup system |
 
-Bold and italic have no faces. They are carried in the flags and ignored by the renderer until a face exists (section 12, question 3).
+Bold and italic have no faces. Per 0.1 #3 the flags are stored and ignored. Do not fake bold.
 
 ## 3. The block format
 
@@ -119,7 +154,7 @@ Ops live in `enums_fb_block.h` (more than 5, so its own header). Colors are RGB5
 
 All of COLOR, BG, SIZE, FONT and FLAGS change the current level, so a push before them scopes them. At the end of the block, every level still open closes (the builder writes the POPs; the validator requires them to balance).
 
-Not carried: absolute position (`<|pos=x,y|>`: nothing writes it; placement is the node's, section 6), per-paragraph alignment (alignment is a node property, section 12 question 4).
+Not carried: absolute position (`<|pos=x,y|>`: nothing writes it; placement is the node's, section 6). Alignment is not one field for the whole node: each paragraph is a child (0.1 #4) with its own align and the style's paragraph spacing.
 
 ### 3.4 Versioning
 
@@ -191,7 +226,7 @@ Recommendation: both, with named styles as the normal way.
 - Inline stays for data-driven colors that no theme names (a web page's colors, the file viewer's per-type colors).
 - Resolution is a stack, innermost wins, no selectors and no specificity rules. That is the whole cascade.
 
-Roles. `ui_style_role_t` has BG, FG, ACCENT, BORDER, HIGHLIGHT. A text style needs a few more names (dim, ok, warn, error). Adding roles means adding fields to `ui_style_t`; see question 2. Named style ids 0..15 are proposed as: 0 default (FG), then one per role, then the new roles; 16..255 are window-defined.
+Roles. `ui_style_role_t` has BG, FG, ACCENT, BORDER, HIGHLIGHT. A text style needs a few more names (dim, ok, warn, error). Adding roles means adding fields to `ui_style_t` (0.1 #2: real fields, including accent2 and bg2). Named style ids 0..15 are proposed as: 0 default (FG), then one per role, then the new roles; 16..255 are window-defined.
 
 Layering: the fb layer must not know `ui_style_t` (a driver may not include upward). It sees a plain table: `fb_text_style_def_t { color, bg, size, font, flags, set_mask }` and `fb_text_style_table_t { const fb_text_style_def_t* defs; uint16_t n; uint32_t gen; }`. The window builds it from its theme.
 
@@ -213,14 +248,14 @@ MWenv's element tree today is: `Window` with its text (`content`), an optional `
 | B | Text nodes as widgets: a new widget kind (`UI_W_TEXT`) with a block, slots, a retained layout; positioned by `ui_w_layout_v` like any child | Per-node rect, id, hit test and parent exist already; style comes from the widget's `ui_style_t`; damage can be per node; text sits beside bars and buttons in one tree | The tree has no invalidate path (no dirty bit, no link from a widget to its window), and `ui_w_draw` repaints everything; needs `ui_w_invalidate(node)` and an owner link |
 | C | Canvas shape kind `TEXT_BLOCK` referencing a block | Shapes already have bounds and are already serialized in `mwenv_dom` | The canvas is an immediate list with no layout, no hit test, no ids; text would be the only retained thing in it |
 
-Recommendation: B, with A as a shortcut on top of it. `Window::SetBlock(blob)` makes (or replaces) one `UI_W_TEXT` node that fills the content area, so a window with one text area behaves as it does now. Windows with several areas build the tree. Option C is left for later if the UART link wants it. B puts the node in the structure that already has the rect, the id, the style and the parent. The invalidate path it needs is small and is needed anyway.
+Decision (0.1 #11): B, and the widget tree stays. A is the `SetBlock` shortcut on top of it. `Window::SetBlock(blob)` makes (or replaces) one `UI_W_TEXT` node that fills the content area, so a window with one text area behaves as it does now. Windows with several areas build the tree. Option C is left for later if the UART link wants it. B puts the node in the structure that already has the rect, the id, the style and the parent. The invalidate path it needs is small and is needed anyway.
 
 Requirements for B:
 - `ui_w_invalidate(node, rect_or_whole)`: walks to the root, converts to window-local coordinates, calls the sink that the owning window registered on the root (`Window::damage`). Any task may call it; it does no layout.
 - A `TextNode*` in the widget (a union with the fields a text widget does not use).
 - `ui_w_draw` culls children against the framebuffer clip box (`fb_clip_get`), so an unchanged node outside the damage costs a rect test.
 
-The window's old `content` string path is removed with the tokenizer (question 8).
+The window's old `content` string path is removed with the tokenizer (0.1 #8).
 
 ## 7. Live updates
 
@@ -238,6 +273,8 @@ esp_err_t text_node_set_slot_u32(TextNode* n, uint8_t id, uint32_t v, uint8_t mi
 - A value longer than `cap` is cut at a UTF-8 boundary and the call returns `ESP_ERR_INVALID_SIZE` (the cut value is still stored). A bad id returns `ESP_ERR_NOT_FOUND`. Storage is `cap` bytes per slot, taken when the node is bound; no allocation per update.
 - `'\n'` in a value is a control character (one cell, nothing drawn) unless the slot has the multiline flag.
 - An unset slot is empty.
+- **Bound slots (0.1 #5)** are the normal way to show a live number. The block still has `[SLOT, id, cap]`. The node also stores `fb_slot_bind_t` for that id. On `begin_frame`, if `now >= next_ms`, read the scalar (or call the getter), format into the cap-sized buffer, `memcmp` against the live bytes, and only then take the 7.4 path. A 20 ms period on a value that has not moved is one compare. `set_slot` still wins for the rest of the frame if both happen: the push is an event, the bind is the poll.
+
 
 ### 7.2 Update path (no reparse)
 
@@ -257,7 +294,7 @@ Proposed, small: `WenvComposeLayer` gets `WenvRect damage` (empty = the whole re
 Notes:
 - One rect per window per frame is enough for the first version. The union of two far-apart nodes is larger than needed; the clip bounds the pixels, not the CPU. If this shows up, keep up to 4 rects.
 - The rect is rounded out to the 8 px cells horizontally (`WENV_CELL_PX`) by the compositor; rows are exact.
-- This touches `wenv_compose.cpp`, the code reworked on 2026-12-08. **OPEN QUESTION 10.**
+- This touches `wenv_compose.cpp`, the code reworked on 2026-12-08. Approved (0.1 #10).
 
 ### 7.4 Relayout with the layout cache
 
@@ -295,7 +332,7 @@ Greedy wrap only looks forward, so lines above the changed one never change. Tha
 
 ## 8. Authoring: OML
 
-File extension `.oml` (name open, question 1). HTML-like because text is mostly text, with a few inline elements.
+File extension `.oml` (0.1 #1). HTML-like because text is mostly text, with a few inline elements.
 
 ### 8.1 Grammar
 
@@ -307,6 +344,7 @@ span      = ( "<span" | "<b" | "<i" | "<u" | "<s" ) { attr } ">" inline closing-
 br        = "<br/>"
 icon      = "<icon" attr "/>"                     ; name="..."
 slot      = "<slot" { attr } "/>"                 ; id="..." cap="N" [multiline]
+          | "<bind" { attr } "/>"                 ; id, cap, type, fmt, period_ms, [multiline]
 attr      = name [ "=" ( '"' text '"' | "'" text "'" | bareword ) ]
 entity    = "&lt;" | "&gt;" | "&amp;" | "&quot;" | "&#" digits ";" | "&#x" hexdigits ";"
 chardata  = any UTF-8 except "<" and "&"
@@ -331,7 +369,7 @@ Rules:
 2. **Run time.** `fb_oml_parse(src, len, env, out_buf, cap, &out_len)`: same grammar, writes through the builder into a caller buffer. For content that only exists at run time (a browser page, a file listing, a notification). Bounded: fixed depth, no allocation beyond the output buffer, returns `ESP_ERR_NO_MEM` or `ESP_ERR_INVALID_ARG` and no partial block.
 3. **C builder** (optional): `fb_bb_text / push / pop / color / size / font / flags / icon / break / slot / finish`. For code that builds blocks directly (an HTML converter, a file viewer). `fb_bb_text` does the UTF-8 cleaning and splits at the 65535 limit; `fb_bb_finish` closes open pushes, writes the array head (moving the body by up to 2 bytes so the head is in shortest form), and runs the validator.
 
-All three produce blocks, and all blocks go through `fb_block_validate` and the one decoder. Recommendation: path 1 is the C parser of path 2 built for the host (`cc` from the wrapper script), so there is one grammar implementation. A Python compiler would be a second implementation to keep identical; the host tests would have to compare them. (Question 6.)
+All three produce blocks, and all blocks go through `fb_block_validate` and the one decoder. Recommendation: path 1 is the C parser of path 2 built for the host (`cc` from the wrapper script), so there is one grammar implementation. A Python compiler would be a second implementation to keep identical; the host tests would have to compare them. (0.1 #6: one C++ parser, `std::variant` allowed, no Python grammar.)
 
 ### 8.3 Equivalent C
 
@@ -408,25 +446,27 @@ Tests (host, same style as the other host tests: ASan/UBSan, build line in the f
 - Compositor: random node damage inside random window stacks equals the painter's algorithm (as in `test_compose_host.cpp`).
 
 Order (each step buildable and tested on its own):
-0. **Now, independent of the rest:** set `fb_text_style_t.markup` default to false (and `FB_TEXT_STYLE_DEFAULT`), so external text can no longer carry ESC commands. Not done here (spec only); the parent should say whether to do it.
+0. **Approved, do first:** set `fb_text_style_t.markup` default to false (and `FB_TEXT_STYLE_DEFAULT`), so external text can no longer carry ESC commands.
 1. Block format: structs, enums, validator, decoder, builder, host test with fuzz.
 2. Engine: E1..E4 (block source, per-item size/font, external lines and cursor, underline/strike), host test against the string path.
 3. `TextNode`, layout cache, slots, `ui_w_invalidate`.
 4. Compositor damage rect.
 5. OML parser, host tool, `.oml` for the existing screens.
-6. MWenv switches to blocks; the tokenizer, `TagType`, `Tstate`, `FB_TXT_*` and `style.markup` are removed (approval first).
+6. MWenv switches to blocks; the tokenizer, `TagType`, `Tstate`, `FB_TXT_*` and `style.markup` are removed. Approved (0.1 #8). No converter.
 7. `mwenv_dom` block and slot ops.
 
-## 12. Open questions for the owner
+## 12. Questions
 
-1. **Name and extension.** `.oml` ("Oiria markup language") is a placeholder. Any name works; it appears in file names, the tool and `fb_oml_*`.
-2. **Style palette.** Which named styles should exist beyond accent / dim / ok / warn / error, and are those colors theme fields (new fields in `ui_style_t`, so the companion app theme also has them) or derived from `fg` and `bg` (for example dim = fg at half)? Recommendation: real fields.
-3. **Bold and italic.** There is no bold or italic face. Options: carry the flags and draw nothing until a face exists (recommended), add a bold variant per font, or fake bold by drawing the glyph twice one pixel apart. Underline and strike are cheap and are in the plan.
-4. **Alignment inside a block.** Alignment is per node. Per-paragraph alignment needs an `align` field per line in the layout. Recommendation: per node for v1; a second node when a screen needs a centered title over left-aligned text.
-5. **Newlines in slot values.** Recommended: off unless the slot says `multiline`. A file name must not add lines to a list.
-6. **One parser or two.** Recommended: the C parser (also run on the device) built for the host as the tool. Alternative: a Python compiler like `blitmap.sh`, which is more in keeping with the existing tools but means two implementations that must stay equal.
-7. **Long blocks.** Should browser-size content (hundreds of lines) be in scope for the first version? It needs the layout cursor and a windowed layout (E3) and a scroll offset on the node. Recommendation: build E3 anyway (slots need it), and use it for scrolling in a second step.
-8. **Removing the old markup.** After the apps moved to `_deprecated`, the only code that writes `<|..|>` is in those apps; the reader is `Window::tokenize`. `FB_TXT_*` is used by tests only. Once MWenv uses blocks, the tokenizer, `TagType`, `Tstate`, `style.markup` and `FB_TXT_*` have no callers. Recommendation: remove them in the same step (no converter), with the tests moved to blocks. This is a delete, so it needs approval. The alternative is a one-way converter `<|..|>` to a block, only useful if the parked apps are brought back as they are.
-9. **Toolbar and boot UI.** The toolbar and boot screens draw plain strings through `fb_draw_text` and need no blocks. Recommendation: leave them, now that `markup` defaults off (step 0).
-10. **Compositor change.** Adding a per-layer damage rect touches `wenv_compose`. Recommendation: yes; it is one field and a change in how the layer's cells are chosen, and it is the part that makes a clock tick cheap on the panel.
-11. **Where text nodes live.** Recommendation is B (widgets) with a one-block-per-window shortcut. If the widget tree is going to change in the OS rework, say so before step 3.
+Closed. See section 0.1. Do not reopen these without a new note:
+
+1. OML / `.oml`.
+2. Real theme fields, including extra accents and background tints.
+3. Bold and italic draw nothing.
+4. Paragraph children, spacing from the style.
+5. Bound slots (pointer, type, format, period) plus push `set_slot`. Newlines in values do not wrap unless `multiline`.
+6. One C++ parser on host and device.
+7. Scroll box of fixed-width pages; only the visible page is loaded.
+8. Delete the old markup. No converter.
+9. Toolbar and boot stay plain, with `TODO: unfuck this`.
+10. Per-layer damage rect: yes.
+11. `UI_W_TEXT` on the existing widget tree. No redo.
