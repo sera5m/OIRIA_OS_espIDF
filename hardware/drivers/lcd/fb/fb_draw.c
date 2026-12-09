@@ -38,10 +38,15 @@ static inline int iclamp(int v) { return v < -FB_COORD_LIMIT ? -FB_COORD_LIMIT :
 // FAST FILL HELPER
 // ===================================================================
 
+/* Pixels in one row fill. At or above this, fill_row uses 128-bit stores.
+   Under it, the alignment peel costs more than the wider store saves.
+   32 px is four 16-byte stores. Not timed on the panel. */
+static const int net_speedup_min_fillThreshold = 32;
+
 /* Aligned fill: one 16-bit store if dst is not 4-byte aligned, then 32-bit
    stores, then one 16-bit tail store. `color` is already in framebuffer
    order. */
-static inline void fill_row32(uint16_t* dst, int width, uint16_t color)
+static void fill_row32(uint16_t* dst, int width, uint16_t color)
 {
     if (width <= 0) return;
     if ((uintptr_t)dst & 2u) {
@@ -57,6 +62,74 @@ static inline void fill_row32(uint16_t* dst, int width, uint16_t color)
     if (width & 1) {
         dst[width - 1] = color;
     }
+}
+
+#if defined(CONFIG_IDF_TARGET_ESP32S3)
+/* 16-byte stores. dst is 16-byte aligned, n128 > 0, each step is 8 pixels.
+   The S3 enables the PIE coprocessor on the first of these in a task.
+   q0 is not a clobber: the compiler does not know the Q registers, and it
+   does not use them either. */
+static void fill_row128_body(uint16_t* dst, int n128, uint32_t c32)
+{
+    uint32_t pat[4] __attribute__((aligned(16)));
+    pat[0] = pat[1] = pat[2] = pat[3] = c32;
+    uint8_t* d = (uint8_t*)dst;
+    const uint32_t* patp = pat;
+    __asm__ __volatile__(
+        "ee.vld.128.ip q0, %[pat], 0\n"
+        "1:\n"
+        "ee.vst.128.ip q0, %[dst], 16\n"
+        "addi %[n], %[n], -1\n"
+        "bnez %[n], 1b\n"
+        : [dst] "+r"(d), [n] "+r"(n128)
+        : [pat] "r"(patp)
+        : "memory"
+    );
+}
+#elif defined(__SIZEOF_INT128__)
+typedef unsigned __int128 __attribute__((may_alias)) fb_u128_alias_t;
+
+static void fill_row128_body(uint16_t* dst, int n128, uint32_t c32)
+{
+    const fb_u128_alias_t chunk =
+        (fb_u128_alias_t)c32
+        | ((fb_u128_alias_t)c32 << 32)
+        | ((fb_u128_alias_t)c32 << 64)
+        | ((fb_u128_alias_t)c32 << 96);
+    fb_u128_alias_t* d = (fb_u128_alias_t*)(void*)dst;
+    for (int i = 0; i < n128; i++) d[i] = chunk;
+}
+#else
+static void fill_row128_body(uint16_t* dst, int n128, uint32_t c32)
+{
+    fb_u32_alias_t* d = (fb_u32_alias_t*)(void*)dst;
+    const int words = n128 * 4;
+    for (int i = 0; i < words; i++) d[i] = c32;
+}
+#endif
+
+/* Peel to 16 bytes, 128-bit body, scalar tail. Same pixels as fill_row32. */
+static void fill_row128(uint16_t* dst, int width, uint16_t color)
+{
+    if (width <= 0) return;
+    const uint32_t c32 = ((uint32_t)color << 16) | color;
+    while (((uintptr_t)dst & 15u) && width > 0) {
+        *dst++ = color;
+        width--;
+    }
+    const int n128 = width / 8;
+    if (n128 > 0) {
+        fill_row128_body(dst, n128, c32);
+        dst += n128 * 8;
+        width -= n128 * 8;
+    }
+    if (width > 0) fill_row32(dst, width, color);
+}
+
+static inline void fill_row(uint16_t* dst, int width, uint16_t color)
+{
+    if (width >= net_speedup_min_fillThreshold) fill_row128(dst, width, color);
+    else fill_row32(dst, width, color);
 }
 
 // ===================================================================
@@ -223,7 +296,7 @@ static inline void hspan(int x0, int x1, int y, uint16_t c)
     if (x0 > x1) { int t = x0; x0 = x1; x1 = t; }
     int e = 0;
     for (int s = fb_clip_next_run(y, x0, x1, &e); s <= x1; s = fb_clip_next_run(y, e + 1, x1, &e)) {
-        fill_row32(&framebuffer[(size_t)y * SCREEN_W + s], e - s + 1, c);
+        fill_row(&framebuffer[(size_t)y * SCREEN_W + s], e - s + 1, c);
         if (e >= x1) break;
     }
 }
@@ -239,7 +312,7 @@ static void fill_box(int x0, int y0, int x1, int y1, uint16_t c)
 
 void fb_internal_fill_row(uint16_t* dst, int width, uint16_t fb_color)
 {
-    fill_row32(dst, width, fb_color);
+    fill_row(dst, width, fb_color);
 }
 
 void fb_internal_fill_box(int x0, int y0, int x1, int y1, uint16_t fb_color)
@@ -296,7 +369,7 @@ void fb_clear(uint16_t color)
     color = lcd_color(color);
     if (!s_clip.mask && s_clip.x0 == 0 && s_clip.y0 == 0 &&
         s_clip.x1 == SCREEN_W - 1 && s_clip.y1 == SCREEN_H - 1) {
-        fill_row32(framebuffer, SCREEN_W * SCREEN_H, color);
+        fill_row(framebuffer, SCREEN_W * SCREEN_H, color);
         fb_mark_all_dirty();
         return;
     }

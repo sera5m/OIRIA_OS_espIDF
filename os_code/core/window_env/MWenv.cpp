@@ -2121,7 +2121,6 @@ bool WindowManager::compose_frame(bool force)
     }
 
     // Windows, bottom to top.
-    uint8_t since_yield = 0;
     for (size_t i = 0; i < frame_windows_.size(); ++i) {
         Window& win = *frame_windows_[i];
         err = compositor_.layer_clip((int)i, &clip, &pixels);
@@ -2136,10 +2135,6 @@ bool WindowManager::compose_frame(bool force)
             fb_clip_reset();
             esp_task_wdt_reset();
             painted = true;
-            if (++since_yield >= frame_cfg_.yield_every_windows) {
-                since_yield = 0;
-                vTaskDelay(pdMS_TO_TICKS(1));
-            }
         }
         // A redraw request is served even when nothing of the window is
         // visible: its pixels are all covered, so there is nothing to show.

@@ -9,7 +9,7 @@
 extern "C" {
 #endif
 
-/* width pixels at dst, 32-bit stores where aligned. No clip. */
+/* width pixels at dst. 32-bit stores, or 128-bit when the run is long. No clip. */
 void fb_internal_fill_row(uint16_t* dst, int width, uint16_t fb_color);
 
 /* Inclusive box, clipped to the clip region (box and mask). */

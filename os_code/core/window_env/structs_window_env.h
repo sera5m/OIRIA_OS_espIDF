@@ -155,6 +155,5 @@ inline constexpr WinDrawCfg win_draw_cfg_default{};
 /* Window manager frame settings (WindowManager::UpdateAll). */
 struct WmFrameCfg {
     uint32_t min_frame_interval_ms = 33;  /* about 30 FPS cap for frames that are not forced */
-    uint8_t  yield_every_windows   = 4;   /* vTaskDelay(1) after this many painted windows */
 };
 inline constexpr WmFrameCfg wm_frame_cfg_default{};

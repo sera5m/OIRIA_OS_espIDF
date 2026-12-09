@@ -538,8 +538,11 @@ void core1_createData(void* pv) {
 	// This task is the compositor: the only one that paints. UpdateAll from
 	// any other task just asks it for a frame.
 	WindowManager::getInstance().bind_compositor_task();
-	
-	
+
+    /* Phase of the frame cap. A late frame moves this to "now" instead of
+       bursting to catch up. */
+    TickType_t frame_wake = xTaskGetTickCount();
+
     while (1) {
 		
         // Draw to framebuffer (which points to BACK buffer)
@@ -567,19 +570,31 @@ WindowManager::getInstance().UpdateAll(false, true, true, true);
 	}
 	g_display_dirty = true;
 		//if (core2TaskHandle) {  		 xTaskNotifyGive(core2TaskHandle);		} //why tf this here twice?
-        esp_task_wdt_reset(); 
-        
+        esp_task_wdt_reset();
+
         } // "so no head?"====================================
-        
-        
-        //if we're doing the frames but struggling for perf we'll need to throttle to a target
-        if ((v_env.UseFrameThrottle)){
-			vTaskDelay(pdMS_TO_TICKS(1000 / (v_env.framethrottle_target)));
-		}else{
-		vTaskDelay(pdMS_TO_TICKS(1000 /( (v_env.fpsTarget))   )   );
-		}
+
+        /* Cap, not a nap after the work. A 10 ms frame used to be followed
+           by a full 22 ms sleep (1000/fpsTarget). Sleep only the remainder,
+           and skip it when the frame already ran long.
+           vTaskDelayUntil yields core 1 for whatever else is pinned there.
+           That is not the input system. input_task is pinned to core 0 and
+           already polls while the push task blocks in the DMA wait. Sampling
+           the devices from here as well would race DeviceManager.
+           Core-1 work that should happen once a frame goes above this wait;
+           the wait then takes whatever budget is left. */
+        {
+            uint16_t fps = v_env.UseFrameThrottle
+                ? v_env.framethrottle_target
+                : v_env.fpsTarget;
+            if (fps < 1) fps = 1;
+            TickType_t period = pdMS_TO_TICKS(1000u / fps);
+            if (period < 1) period = 1;
+            TickType_t now = xTaskGetTickCount();
+            if ((TickType_t)(now - frame_wake) >= period) frame_wake = now;
+            else vTaskDelayUntil(&frame_wake, period);
+        }
         //====================================
-         //wait if headless or not because in no world do we need to update shit at 40+ fps
     }//while
     
     

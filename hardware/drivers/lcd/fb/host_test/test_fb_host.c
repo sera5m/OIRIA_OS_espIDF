@@ -143,6 +143,17 @@ int main(void)
         int a, b, c, d;
         CHECK(pix_bbox(0, &a, &b, &c, &d) && a == 21 + x && c == 21 + x + w - 1 && b == 3 && d == 3);
     }
+    /* Widths around the 128-bit threshold, every alignment of the row start. */
+    for (int x = 0; x < 16; x++) for (int w = 31; w <= 40; w++) {
+        memset(framebuffer, 0, SCREEN_W * SCREEN_H * 2);
+        fb_rect(true, 0, x, 4, w, 1, 0x1234, 0);
+        int a, b, c, d;
+        CHECK(pix_bbox(0, &a, &b, &c, &d) && a == x && c == x + w - 1 && b == 4 && d == 4);
+        CHECK(framebuffer[4 * SCREEN_W + x] == framebuffer[4 * SCREEN_W + x + w / 2]);
+        CHECK(framebuffer[4 * SCREEN_W + x] == framebuffer[4 * SCREEN_W + x + w - 1]);
+        if (x > 0) CHECK(framebuffer[4 * SCREEN_W + x - 1] == 0);
+        CHECK(framebuffer[4 * SCREEN_W + x + w] == 0);
+    }
     reset_frame();
 
     /* --- dashed border has a bottom edge --- */
