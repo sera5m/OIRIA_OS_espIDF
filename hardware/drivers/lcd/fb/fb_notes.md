@@ -19,6 +19,7 @@ Goal: split the old single-file ST7789V2 driver into a generic framebuffer layer
 | `fb_text_layout.c` | items to lines: wrap, line metrics, alignment |
 | `fb_text_raster.c` | draw context, glyph modes, clip/dirty bookkeeping |
 | `fb_text_internal.h` | what the four text files share (not for other code) |
+| `text_markup_spec.md` | spec (not implemented): text blocks, slots, OML, live updates |
 | `lcd_color.h/.c` | host order to framebuffer order (`lcd_color`, `lcd_swap_buffer`) |
 | `t_shapes.h` | shape list for `Canvas` |
 | `host_test/` | host unit test with stub IDF headers |
@@ -88,6 +89,15 @@ Changes:
 Why: the compositor needs pixel-exact visibility (8 px cells for the coverage map, exact edges from the mask) without each primitive knowing about windows.
 
 Verification: `host_test/test_fb_host.c` still passes. `os_code/core/window_env/host_test/test_compose_host.cpp` checks 400 random primitive draws and 200 rect splits against the mask (ASan/UBSan). Not built with ESP-IDF, not run on hardware.
+
+
+December 08, 2026, 19:05 CST
+
+Goal: decide how rich text should work after step 2 (one block format, one authoring syntax, live updates of single values), before writing code.
+
+Changes: `text_markup_spec.md` (new, next to `fb_text.h`). A spec only; no code changed. It covers a CBOR-subset block of length-prefixed segments, slots, node placement in MWenv's widget tree, named and inline styles, RGB565 colors, an HTML-like authoring syntax (`.oml`) with a host tool, a run-time parser and a C builder over one decoder, the cost, and the open questions.
+
+Why: four problems in the current code: commands and content share one string (`<|` in content is read as a command), there are two markup systems (`<|..|>` in MWenv and the ESC escapes of step 2, which default to on for every caller that is not MWenv), markup is rebuilt with `snprintf` and parsed again on every redraw, and colors are read with the wrong width (`0x00FF00` gives yellow). Details and file references are in the spec's section 1.
 
 
 December 08, 2026, 17:30 CST
