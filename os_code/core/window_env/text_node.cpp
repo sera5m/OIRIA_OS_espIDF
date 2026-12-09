@@ -327,7 +327,6 @@ static void draw_line(int x, int y, int box_w, uint8_t align, fontdata font,
         if (!runs[i].n) continue;
         fb_text_style_t st = fb_text_style(font, runs[i].color);
         st.size = runs[i].size ? runs[i].size : 1;
-        st.markup = false;
         st.decor = runs[i].decor & (FB_FLAG_UNDERLINE | FB_FLAG_STRIKE);
         fb_draw_text(pen, y, runs[i].s, &st);
         pen += fb_text_width(font, 0, runs[i].s, runs[i].n) * st.size;

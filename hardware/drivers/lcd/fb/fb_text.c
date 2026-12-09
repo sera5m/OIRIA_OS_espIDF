@@ -76,9 +76,6 @@ static esp_err_t draw_line(fbt_ctx_t* c, const fb_text_layout_t* lay, uint16_t i
             case FB_TEXT_ITEM_SKIP:
                 pen += it.adv;
                 break;
-            case FB_TEXT_ITEM_COLOR:
-                fbt_ctx_set_color(c, it.color);
-                break;
             case FB_TEXT_ITEM_NEWLINE:
                 /* Line ranges end before their '\n'; one here is a layout bug. */
                 ESP_LOGE(TAG, "line %u holds a line break", (unsigned)i);
@@ -176,7 +173,6 @@ int fb_text_width(fontdata fdat, uint8_t angle, const char* str, size_t len)
     if (!fdat.bm || !str || blitmap_font_header_check(fdat.bm) != ESP_OK) return 0;
     fb_text_style_t st = fb_text_style(fdat, 0);
     st.angle = angle;
-    st.markup = false;   /* measures the bytes as written */
     const subpixel_order_t order = screen_get_subpixel_order();
     fb_glyph_mode_t mode;
     if (fbt_pick_mode(order, angle, fdat.bm->bpp, fdat.bm->flags, &mode) != ESP_OK) return 0;

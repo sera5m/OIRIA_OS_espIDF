@@ -228,3 +228,16 @@ Changes:
 Why: section 0.1. The old content string is still the path for windows that have not called SetBlock. <| in that string is drawn as text.
 
 Verification: the block and OML host tests pass. MWenv.cpp was not syntax-checked against the IDF headers in this change. Not built with ESP-IDF. Not run on hardware.
+
+
+December 09, 2026
+
+Goal: one text path, and one toolbar thickness.
+
+Changes:
+- `TagType`, `Tstate`, `TextChunk` and `Window::tokenize` are gone. `SetText` still stores a string. `paint_text` draws it with `fb_draw_text_box` (newlines and word wrap, no tags). A block from `SetOml` still skips that path.
+- `style.markup` and `FB_TXT_*` are gone. ESC is a control character. The blitmap host test checks that, and no longer checks an in-string color change.
+- The toolbar is `TB_BAR_PX` (24) on every edge. Top and left inset by that. Bottom and right keep that much free (they used the start inset, which is 0, so they reserved nothing). The toolbar window is placed on that edge and is not pushed by `RepositionAllWindows`. Icons sit on the free end; the title takes the rest. `SetToolbarText` writes the title. `addToolbarIco` copies the icon pointer onto the toolbar (it used to set a mask the toolbar never read).
+
+Verification: blitmap host test, 5210 checks, 0 failures. Not built with ESP-IDF. Not run on hardware.
+

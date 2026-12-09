@@ -2,7 +2,7 @@
 
 December 08, 2026, 21:10 CST
 
-Status: block codec, theme fields, `UI_W_TEXT`, one damage rect, and the OML parser (`fb_oml`, `desktop/oml.sh`) are in the tree. Section 0.1 is the decision list. Not done: the shaper resume cursor as the page cut, and deleting `TagType` / `FB_TXT_*` (0.1 #8, step 6). `markup` defaults to false, and `Window::tokenize` does not treat `<|` as a command.
+Status: block codec, theme fields, `UI_W_TEXT`, one damage rect, and the OML parser (`fb_oml`, `desktop/oml.sh`) are in the tree. Section 0.1 is the decision list. `TagType`, `Window::tokenize`, `Tstate`, `style.markup` and `FB_TXT_*` are gone (0.1 #8). A window string is plain text, or a block from `SetOml`. Not done: the shaper resume cursor as the page cut.
 
 Goal: one way to put rich text on a window: a binary block that carries content and formatting in separate, length-prefixed segments, an HTML-like syntax to write it, parts of it that can be swapped at run time (slots) with only the changed region redrawn, and no per-frame string building or parsing.
 

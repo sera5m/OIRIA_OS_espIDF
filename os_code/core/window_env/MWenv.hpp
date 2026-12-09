@@ -6,7 +6,6 @@
 #include <memory>
 #include <sstream>
 #include <algorithm>
-#include <variant>
 #include <vector>
 #include <atomic>
 #include <string_view>
@@ -47,79 +46,6 @@
 extern volatile bool     g_display_dirty;
 extern volatile uint32_t g_last_display_time;
 extern TaskHandle_t      core2TaskHandle;
-
-// ---------------------------------------------------------------------------
-// Rich-text tags / chunks
-// ---------------------------------------------------------------------------
-
-struct ColorTag {
-    uint16_t value;
-};
-
-struct SizeTag {
-    uint8_t value;
-};
-
-struct PosTag {
-    int16_t x;
-    int16_t y;
-};
-
-struct HighlighterTag {
-    uint16_t color;
-    bool     enabled;
-};
-
-struct PlainTextRef {
-    uint32_t offset = 0;
-    uint32_t length = 0;
-};
-
-enum class TagType : int8_t {
-    None = 0,
-    PlainText,
-    LineBreak,
-    UnderlineToggle,
-    StrikethroughToggle,
-    BoldToggle,
-    ItalicToggle,
-    ColorChange,
-    SizeChange,
-    PosChange,
-    HighlightChange,
-    UnderlineOff     = -UnderlineToggle,
-    StrikethroughOff = -StrikethroughToggle,
-    BoldOff          = -BoldToggle,
-    ItalicOff        = -ItalicToggle,
-};
-
-using ChunkContent = std::variant<
-    PlainTextRef,
-    ColorTag,
-    SizeTag,
-    PosTag,
-    HighlighterTag,
-    std::monostate
->;
-
-struct TextChunk {
-    TagType      kind    = TagType::None;
-    ChunkContent content = std::monostate{};
-
-    TextChunk() = default;
-    explicit TextChunk(PlainTextRef ref) : kind(TagType::PlainText), content(ref) {}
-    explicit TextChunk(TagType t) : kind(t) {}
-    TextChunk(TagType t, ColorTag c)       : kind(t), content(c) {}
-    TextChunk(TagType t, SizeTag s)        : kind(t), content(s) {}
-    TextChunk(TagType t, PosTag p)         : kind(t), content(p) {}
-    TextChunk(TagType t, HighlighterTag h) : kind(t), content(h) {}
-
-    TextChunk(const TextChunk&)            = default;
-    TextChunk(TextChunk&&) noexcept        = default;
-    TextChunk& operator=(const TextChunk&) = default;
-    TextChunk& operator=(TextChunk&&) noexcept = default;
-    ~TextChunk() = default;
-};
 
 // ---------------------------------------------------------------------------
 // Update mode / option flags
@@ -209,8 +135,6 @@ struct Win_MousePos {
 
 // Helpers declared here, defined in MWenv.cpp
 const char* win_visibility_name(WindowVisibility v);   // logs and returns "invalid" for an unknown state
-int      safe_parse_int(std::string_view str, int default_val = 0);
-uint16_t safe_parse_color(std::string_view str, uint16_t default_val = 0xFFFF);
 
 void CanvasForceParentUpdate(std::shared_ptr<Window> parent);
 void clearScreenEveryXCalls(uint16_t x);
@@ -280,8 +204,6 @@ public:
     void LocalToScreen(int lx, int ly, int& sx, int& sy);
 
     stdpsram::String content;
-    stdpsram::String last_content;
-    stdpsram::Vector<TextChunk> cachedChunks;
 
     WindowCfg Initialcfg;
     WindowCfg Currentcfg;
@@ -332,9 +254,6 @@ public:
     uint16_t currentPhysX = 0;
     uint16_t currentPhysY = 0;
 
-    stdpsram::Vector<TextChunk> tokenize(const stdpsram::String& s);
-    stdpsram::Vector<TextChunk> tokenize(const std::string& s);
-
     ~Window();
 
 private:
@@ -346,7 +265,7 @@ private:
 
     /* Frame interface, compositor task only (WindowManager::UpdateAll, with
        the window manager lock held):
-         begin_frame()  once per frame: geometry, tokenizing, tile bake,
+         begin_frame()  once per frame: geometry, tile bake, blink tick.
                         blink tick. Returns the layer for wenv_compose.
          paint()        draws the whole window; the caller has set the
                         framebuffer clip to the pixels that need it.
@@ -400,21 +319,6 @@ private:
     bool       bgTileValid           = false;
     uint16_t   bgTileW               = 0;
     uint16_t   bgTileH               = 0;
-
-    bool isTokenized = false;
-
-    struct TextState {
-        uint16_t color = 0xFFFF;
-        int      size  = 1;
-        int      cursorX = 0;
-        int      cursorY = 0;
-        bool     underline     = false;
-        bool     strikethrough = false;
-        bool     bold          = false;
-        bool     italic        = false;
-        uint16_t highlight_bg  = 0;
-    };
-    TextState Tstate;
 };
 
 // ---------------------------------------------------------------------------
@@ -457,6 +361,9 @@ typedef enum {
     TB_SILENT     = (1 << 10),
 } toolbar_items_t;
 
+/* Thickness of the bar on every edge. 16 px icons, 4 px of pad. */
+constexpr int TB_BAR_PX = 24;
+
 typedef struct {
     bool tb_overlay;
     uint8_t tb_update_hz;
@@ -478,8 +385,12 @@ public:
     explicit Toolbar(const WindowCfg& cfg);
     void set_text(const char* text);
     void set_items(toolbar_items_t items);
+    void apply(const toolbarconfig& cfg);
     void paint() override;
-    void DrawToolBar();   // status icons, after Window::paint
+    /* Puts the title on the left of a top or bottom bar and the icons
+       along the free edge. A side bar is icons only. */
+    void layout_bar();
+    void DrawToolBar();
 private:
     toolbarconfig cfg_;
     ui_widget_t*  title_ = nullptr;
@@ -654,6 +565,8 @@ public:
     void ResetTheRepositioning();
 
 private:
+    /* Sizes the toolbar window to TB_BAR_PX on the current edge. */
+    void place_toolbar();
     /* The fullscreen window's state before make_window_fullscreen(). */
     struct SavedWindowState {
         uint16_t layer = 0;

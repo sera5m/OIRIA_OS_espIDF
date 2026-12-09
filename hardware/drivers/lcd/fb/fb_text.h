@@ -15,19 +15,11 @@
  *
  * Strings are UTF-8.
  *   '\n'            ends the line.
- *   other controls  (below U+0020, and U+007F) advance one cell, draw nothing.
+ *   other controls  (below U+0020, and U+007F, including ESC) advance one
+ *                   cell and draw nothing. A plain string has no commands.
  *   no glyph        draws the font's fallback glyph, or advances one cell.
  *   icons           codepoints of style.icons (U+E000 + i from the tool) draw
  *                   that image, bottom on the baseline, in the current color.
- *   markup          with style.markup:
- *                     FB_TXT_COLOR("F800")  ink becomes RGB565 0xF800 (4 hex digits)
- *                     FB_TXT_RESET          ink goes back to style.color
- *                   A color carries over wrapped lines. An ESC that does not
- *                   start one of these is skipped (zero width).
- *
- * Use the macros rather than writing "\x1B" "c" by hand: in C, "\x1Bc" is
- * one hex escape (0x1BC), not ESC then 'c'. The macros end the string
- * literal after the escape byte so that cannot happen.
  *
  * Passes (fb_text_internal.h): fb_text_layout() shapes the string and
  * breaks it into lines; fb_text_draw_layout() draws the lines. Both are
@@ -47,11 +39,6 @@
 #ifdef __cplusplus
 extern "C" {
 #endif
-
-/* Markup (style.markup). Use with string literal concatenation:
-   "temp " FB_TXT_COLOR("F800") "HOT" FB_TXT_RESET " ok" */
-#define FB_TXT_COLOR(hex4) "\x1B" "c" hex4
-#define FB_TXT_RESET       "\x1B" "r"
 
 /* A style with every default (structs_fb_text.h) and this font and ink. */
 fb_text_style_t fb_text_style(fontdata font, uint16_t color);
@@ -84,7 +71,7 @@ esp_err_t fb_draw_blitmap_image(int x, int y, const blitmap_image_t* img,
 
 /* Advance of len bytes of str in screen pixels along the text direction,
    at size 1 (multiply by size): the widest line when there are '\n's.
-   No markup, no icons. Subpixel fonts are 3 times narrower at angle 0/180
+   No icons. Subpixel fonts are 3 times narrower at angle 0/180
    than at 90/270, and also at 0/180 when the panel reports
    SUBPIXEL_ORDER_NONE. Returns 0 for a NULL font or string. For styled
    text use fb_text_layout() and read w_px / h_px. */

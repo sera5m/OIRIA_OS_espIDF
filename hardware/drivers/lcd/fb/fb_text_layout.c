@@ -166,9 +166,6 @@ esp_err_t fb_text_layout(const fb_text_style_t* st, const char* str, size_t len,
                 end_line(&s, it.start, s.line);
                 begin_line(&s, it.end, color, empty_run(&s));
                 break;
-            case FB_TEXT_ITEM_COLOR:
-                color = it.color;
-                break;
             case FB_TEXT_ITEM_SPACE:
                 s.brk = true;
                 s.brk_end = it.start;

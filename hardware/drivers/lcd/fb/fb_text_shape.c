@@ -1,12 +1,8 @@
 /* fb_text_shape.c - the shaper: walks a UTF-8 string once and yields
- * items (glyph, space, icon, line break, color change, skip) with their
- * advance in line units. Layout and raster both read the string only
- * through this, so they cannot disagree about widths.
- *
- * Markup (style.markup, fb_text.h): ESC 'c' HHHH sets the ink to RGB565
- * 0xHHHH, ESC 'r' sets it back to the style color. Any other byte after
- * ESC makes the ESC a zero-width skip and the bytes after it draw as
- * text. */
+ * items (glyph, space, icon, line break, skip) with their advance in
+ * line units. Layout and raster both read the string only through this,
+ * so they cannot disagree about widths. ESC is a control character.
+ */
 #include "fb_text_internal.h"
 
 #include "esp_log.h"
@@ -18,11 +14,6 @@ static const char* TAG = "fb_text";
 #define FB_TEXT_CP_DEL             0x7Fu
 #define FB_TEXT_CP_NEWLINE         0x0Au
 #define FB_TEXT_CP_SPACE           0x20u
-/* Markup bytes. */
-#define FB_TEXT_ESC                0x1B
-#define FB_TEXT_ESC_COLOR          'c'
-#define FB_TEXT_ESC_RESET          'r'
-#define FB_TEXT_ESC_COLOR_DIGITS   4
 
 void fbt_shaper_init(fbt_shaper_t* sh, const fb_text_style_t* st, fb_glyph_mode_t mode,
                      subpixel_order_t order, const char* str, uint32_t start, uint32_t end)
@@ -32,8 +23,6 @@ void fbt_shaper_init(fbt_shaper_t* sh, const fb_text_style_t* st, fb_glyph_mode_
     sh->base = str;
     sh->p = str + start;
     sh->end = str + end;
-    sh->markup = st->markup;
-    sh->reset_color = st->color;
     sh->mode = mode;
     sh->order = order;
     sh->angle = st->angle;
@@ -44,45 +33,6 @@ void fbt_shaper_init_layout(fbt_shaper_t* sh, const fb_text_layout_t* lay, uint3
 {
     fbt_shaper_init(sh, &lay->style, (fb_glyph_mode_t)lay->mode, (subpixel_order_t)lay->order,
                     lay->str, start, end);
-}
-
-static int hex_digit(char ch)
-{
-    if (ch >= '0' && ch <= '9') return ch - '0';
-    if (ch >= 'a' && ch <= 'f') return ch - 'a' + 10;
-    if (ch >= 'A' && ch <= 'F') return ch - 'A' + 10;
-    return -1;
-}
-
-/* Markup after an ESC at sh->p - 1. true with a COLOR item when the escape
-   is complete and valid (and sh->p moved past it); false leaves sh->p
-   where it was. */
-static bool parse_escape(fbt_shaper_t* sh, fbt_item_t* it)
-{
-    const char* q = sh->p;
-    if (q >= sh->end) return false;
-    switch (*q) {
-        case FB_TEXT_ESC_RESET:
-            it->color = sh->reset_color;
-            sh->p = q + 1;
-            return true;
-        case FB_TEXT_ESC_COLOR: {
-            if (sh->end - (q + 1) < FB_TEXT_ESC_COLOR_DIGITS) return false;
-            unsigned v = 0;
-            for (int i = 1; i <= FB_TEXT_ESC_COLOR_DIGITS; ++i) {
-                const int d = hex_digit(q[i]);
-                if (d < 0) return false;
-                v = (v << 4) | (unsigned)d;
-            }
-            it->color = (uint16_t)v;
-            sh->p = q + 1 + FB_TEXT_ESC_COLOR_DIGITS;
-            return true;
-        }
-        default:
-            /* Not markup: the ESC is skipped and the rest drawn as text.
-               Not logged: this runs every frame. */
-            return false;
-    }
 }
 
 static bool shape_icon(fbt_shaper_t* sh, uint32_t cp, fbt_item_t* it, esp_err_t* err)
@@ -141,8 +91,6 @@ bool fbt_shaper_next(fbt_shaper_t* sh, fbt_item_t* it, esp_err_t* err)
 
     if (cp == FB_TEXT_CP_NEWLINE) {
         it->kind = FB_TEXT_ITEM_NEWLINE;
-    } else if (cp == FB_TEXT_ESC && sh->markup) {
-        it->kind = parse_escape(sh, it) ? FB_TEXT_ITEM_COLOR : FB_TEXT_ITEM_SKIP;
     } else if (cp < FB_TEXT_CP_FIRST_PRINTABLE || cp == FB_TEXT_CP_DEL) {
         it->kind = FB_TEXT_ITEM_SKIP;
         it->adv = sh->f->cell_w;

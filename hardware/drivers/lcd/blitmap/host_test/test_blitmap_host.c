@@ -884,65 +884,18 @@ static void test_layout_draw(void)
     }
 }
 
-static void test_color_spans(void)
+/* ESC is a control character: one cell, then the following letters. */
+static void test_esc_is_control(void)
 {
-    static const uint8_t angles[4] = { 0, 4, 8, 12 };
     host_screen_order = SUBPIXEL_ORDER_RGB;
     const fontdata fd = ft_ter_8x16;
-    for (int ai = 0; ai < 4; ++ai) {
-        const uint8_t an = angles[ai];
-        fb_text_style_t st = fb_text_style(fd, WHITE);
-        st.angle = an;
-        const char* t = "ab" FB_TXT_COLOR("F800") "cd" FB_TXT_RESET "ef";
-        fb_reset();
-        ref_piece(an, 100, 100, 1, 0, 0, "ab", 0, 2, WHITE, fd);
-        ref_piece(an, 100, 100, 1, 16, 0, "cd", 0, 2, RED, fd);
-        ref_piece(an, 100, 100, 1, 32, 0, "ef", 0, 2, WHITE, fd);
-        snap_expected();
-        fb_reset();
-        CHECK(fb_draw_text(100, 100, t, &st) == ESP_OK);
-        CHECK(diff_count("color span") == 0);
-        CHECK(dirty_ok());
-
-        /* the color carries over the wrap */
-        const char* w = "aa " FB_TXT_COLOR("07E0") "bb cc";
-        fb_text_layout_t l;
-        CHECK(fb_text_layout(&st, w, strlen(w), 40, 0, &l) == ESP_OK);
-        CHECK(l.n_lines == 2 && l.lines[0].color == WHITE && l.lines[1].color == GREEN);
-        fb_reset();
-        ref_piece(an, 100, 100, 1, 0, 0, "aa ", 0, 3, WHITE, fd);
-        ref_piece(an, 100, 100, 1, 24, 0, "bb", 0, 2, GREEN, fd);
-        ref_piece(an, 100, 100, 1, 0, 16, "cc", 0, 2, GREEN, fd);
-        snap_expected();
-        fb_reset();
-        CHECK(fb_text_draw_layout(&l, 100, 100) == ESP_OK);
-        CHECK(diff_count("color over wrap") == 0);
-    }
-
     fb_text_style_t st = fb_text_style(fd, WHITE);
-    /* not markup: the ESC is skipped (zero width), the rest is text */
-    fb_reset();
-    draw_text_at(0, 50, 50, "zab", WHITE, 1, false, 0, fd);
-    snap_expected();
-    fb_reset();
-    CHECK(fb_draw_text(50, 50, "\x1B" "zab", &st) == ESP_OK);
-    CHECK(diff_count("bad escape") == 0);
-    fb_reset();
-    draw_text_at(0, 50, 50, "c12", WHITE, 1, false, 0, fd);
-    snap_expected();
-    fb_reset();
-    CHECK(fb_draw_text(50, 50, "\x1B" "c12", &st) == ESP_OK);   /* cut short */
-    CHECK(diff_count("short escape") == 0);
-    /* markup off: ESC is a control character (one cell) */
-    st.markup = false;
     fb_reset();
     draw_text_at(0, 58, 50, "rx", WHITE, 1, false, 0, fd);
     snap_expected();
     fb_reset();
-    CHECK(fb_draw_text(50, 50, FB_TXT_RESET "x", &st) == ESP_OK);
-    CHECK(diff_count("markup off") == 0);
-    /* the macros put ESC then the letter */
-    CHECK(strcmp(FB_TXT_COLOR("1234"), "\x1B" "c1234") == 0 && strlen(FB_TXT_RESET) == 2);
+    CHECK(fb_draw_text(50, 50, "\x1B" "rx", &st) == ESP_OK);
+    CHECK(diff_count("esc is a cell") == 0);
 }
 
 static void test_icons(void)
@@ -967,7 +920,7 @@ static void test_icons(void)
             st.angle = an;
             st.size = (uint8_t)size;
             st.icons = &bmis_test;
-            const char* t = "a" ICON_ARROW "b" FB_TXT_COLOR("F800") ICON_DOT;
+            const char* t = "a" ICON_ARROW "b" ICON_DOT;
             fb_text_layout_t l;
             CHECK(fb_text_layout(&st, t, strlen(t), 0, 0, &l) == ESP_OK);
             CHECK(l.n_lines == 1 && l.lines[0].ascent == 12 && l.lines[0].width == 8 + 14 + 8 + 4);
@@ -975,7 +928,7 @@ static void test_icons(void)
             ref_piece(an, 120, 120, size, 0, 0, "a", 0, 1, WHITE, ft_ter_8x16);
             ref_image(an, 120, 120, size, 8, 12 - 11, arrow, WHITE);
             ref_piece(an, 120, 120, size, 22, 0, "b", 0, 1, WHITE, ft_ter_8x16);
-            ref_image(an, 120, 120, size, 30, 12 - 3, bmis_test.icons[1], RED);
+            ref_image(an, 120, 120, size, 30, 12 - 3, bmis_test.icons[1], WHITE);
             snap_expected();
             fb_reset();
             CHECK(fb_text_draw_layout(&l, 120, 120) == ESP_OK);
@@ -1051,7 +1004,7 @@ static void test_layout_clip(void)
     fb_text_style_t st = fb_text_style(ft_dejavu_mono_12, WHITE);
     st.align = FB_TEXT_ALIGN_CENTER;
     st.icons = &bmis_test;
-    const char* t = "clip " ICON_ARROW " me " FB_TXT_COLOR("F800") "please now";
+    const char* t = "clip " ICON_ARROW " me please now";
     for (int k = 0; k < 8; ++k) {
         fb_clip_t c;
         random_clip(&c);
@@ -1090,7 +1043,7 @@ int main(void)
     test_subpixel_measure();
     test_layout_lines();
     test_layout_draw();
-    test_color_spans();
+    test_esc_is_control();
     test_icons();
     test_layout_clip();
     printf("%ld checks, %s (%d failures)\n", checks, failures ? "FAILED" : "all passed", failures);

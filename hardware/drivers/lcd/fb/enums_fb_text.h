@@ -30,8 +30,7 @@ typedef enum {
     FB_TEXT_ITEM_SPACE,      /* the U+0020 glyph; also a word-wrap break point */
     FB_TEXT_ITEM_ICON,       /* an image from the style's icon set */
     FB_TEXT_ITEM_NEWLINE,    /* '\n': hard line break */
-    FB_TEXT_ITEM_COLOR,      /* markup: the ink color changes */
-    FB_TEXT_ITEM_SKIP,       /* control character, bad escape, or no glyph: advance only */
+    FB_TEXT_ITEM_SKIP,       /* control character, or no glyph: advance only */
     FB_TEXT_ITEM_COUNT
 } fb_text_item_kind_t;
 

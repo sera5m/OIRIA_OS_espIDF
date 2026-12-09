@@ -88,7 +88,6 @@ typedef struct {
     int16_t  ascent;         /* baseline to top of the line it needs (GLYPH/SPACE: font, ICON: its height) */
     blitmap_view_t view;     /* GLYPH/SPACE/ICON. y_off is relative to the baseline */
     fb_glyph_mode_t icon_mode; /* ICON: mode the image draws in */
-    uint16_t color;          /* COLOR: the new ink */
 } fbt_item_t;
 
 typedef struct {
@@ -97,8 +96,6 @@ typedef struct {
     const char* base;        /* string start: item offsets are from here */
     const char* p;
     const char* end;
-    bool markup;
-    uint16_t reset_color;    /* FB_TXT_RESET goes back to this */
     fb_glyph_mode_t mode;    /* the line's (the font's) mode */
     subpixel_order_t order;
     uint8_t angle;

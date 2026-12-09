@@ -195,14 +195,14 @@ Goal: apply the text decisions in section 0.1 of text_markup_spec.md. Blocks, th
 
 Changes:
 - fb_block.c/.h, enums_fb_block.h, structs_fb_block.h: CBOR-subset block, validator, cursor, builder. Host test host_test/test_fb_block.c.
-- fb_text_style_t.markup defaults to false. decor draws underline and strike only. Bold and italic are not drawn.
+- decor draws underline and strike only. Bold and italic are not drawn. There is no escape sequence in a string.
 - fb_oml.cpp/.h: one C++ parser for host and device (std::variant for attribute values). desktop/oml.sh builds that parser and writes oml_NAME.c/.h. No Python grammar.
 - Paragraphs are separate blocks. Spacing stays on ui_style_t (para_above, para_below, para_below_half).
 
 Why: commands must not live in the same bytes as the text, and a clock tick must not rebuild or repaint a whole window.
 
 Not done, on purpose:
-- TagType, Tstate, and FB_TXT_* are still in the tree. tokenize no longer treats <| as a command, and markup defaults to false, so plain strings are not commands. Deleting the escape decoder is step 6; the blitmap host test still turns markup on to check that decoder.
+- `TagType`, `Tstate`, `Window::tokenize`, `style.markup` and `FB_TXT_*` are gone. A window's `content` string is drawn as plain text (`fb_draw_text_box`). Rich text is a block (`SetOml` / `SetBlock`).
 - The text node walks the block and draws the visible lines. It does not yet keep a shaper resume cursor, and it does not wrap to the box width. wrap is parsed onto fb_oml_doc_t and not applied.
 - Bound periods that are multiples of 1000 ms align to the caller clock. The RTC second is a TODO in text_node.h.
 

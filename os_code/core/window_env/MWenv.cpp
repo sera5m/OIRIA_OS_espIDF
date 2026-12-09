@@ -63,11 +63,7 @@ Window::~Window() {
     ESP_LOGI(TAG, "Window '%s' destructor called", Currentcfg.name);
 
     // === Critical: Clean up heavy resources first ===
-    ClearText();                    // clears content + cachedChunks + isTokenized
-
-    // Reset tokenized state explicitly
-    isTokenized = false;
-    if (last_content.capacity() > 0) last_content.clear();  // if you added last_content
+    ClearText();
 
     // Widget tree
     if (root) { ui_w_free(root); root = nullptr; }
@@ -349,142 +345,6 @@ WenvRect Window::screen_rect() {
     get_physical_bounds(x, y, w, h);
     return WenvRect{(int16_t)x, (int16_t)y, (int16_t)w, (int16_t)h};
 }
-// Helper function (add to MWenv.cpp or a utils header)
-[[maybe_unused]] static int16_t parse_int(const stdpsram::String& str, int base) {
-    int16_t result = 0;
-    bool negative = false;
-    size_t i = 0;
-
-    if (str.empty()) return 0;
-
-    if (str[0] == '-') {
-        negative = true;
-        ++i;
-    }
-
-    while (i < str.size()) {
-        char c = str[i++];
-        int digit;
-        if (c >= '0' && c <= '9')      digit = c - '0';
-        else if (base == 16 && c >= 'a' && c <= 'f') digit = c - 'a' + 10;
-        else if (base == 16 && c >= 'A' && c <= 'F') digit = c - 'A' + 10;
-        else break;
-
-        result = result * base + digit;
-    }
-
-    return negative ? -result : result;
-}
-
-// Then in tokenize():
-/*
-//christ i have nothing but contempt for this part of code. how the fuck are these stupid fucking words and gybberish i'm typing making up a text tokenizer 
-//how the fuck does linux do this shit
-int val = parse_int(inside.substr(5));  // for size=
-int16_t x = parse_int(inside.substr(4, comma - 4));
-int16_t y = parse_int(inside.substr(comma + 1));
-*/
-// Helper: parse integer from stdpsram::String substring (no exceptions, fallback to default)
-
-
-// Anonymous namespace = visible only in this .cpp file
-
-
-// ====================== FAST UI8 TO 2 CHARS ======================
-inline void ui8Tostr(uint8_t v, std::string& out, size_t pos = std::string::npos) {
-    static const char digits[] = "0123456789";
-    uint8_t tens = (static_cast<uint16_t>(v) * 205U) >> 11;
-    uint8_t ones = v - tens * 10U;
-
-    if (pos == std::string::npos) {
-        out.push_back(digits[tens]);
-        out.push_back(digits[ones]);
-    } else {
-        if (pos + 2 > out.size()) out.resize(pos + 2);
-        out[pos] = digits[tens];
-        out[pos + 1] = digits[ones];
-    }
-}
-
-
-
-// ====================== FASTER PARSERS ======================
-
-int safe_parse_int(std::string_view str, int default_val) {
-    if (str.empty()) return default_val;
-
-    int sign = 1;
-    size_t i = 0;
-
-    if (str[0] == '-') { sign = -1; ++i; }
-    else if (str[0] == '+') { ++i; }
-
-    int result = 0;
-    bool digits_found = false;
-
-    while (i < str.size()) {
-        char c = str[i];
-        if (c < '0' || c > '9') break;
-        result = result * 10 + (c - '0');
-        digits_found = true;
-        ++i;
-    }
-
-    return digits_found ? result * sign : default_val;
-}
-
-uint16_t safe_parse_color(std::string_view str, uint16_t default_val) {
-    if (str.empty()) return default_val;
-
-    size_t start = 0;
-    int base = 10;
-
-    if (str.size() >= 2 && str[0] == '0' && (str[1] == 'x' || str[1] == 'X')) {
-        base = 16;
-        start = 2;
-    }
-
-    uint32_t result = 0;
-    bool digits_found = false;
-
-    for (size_t i = start; i < str.size(); ++i) {
-        char c = str[i];
-        int digit = -1;
-
-        if (c >= '0' && c <= '9')      digit = c - '0';
-        else if (c >= 'a' && c <= 'f') digit = c - 'a' + 10;
-        else if (c >= 'A' && c <= 'F') digit = c - 'A' + 10;
-
-        if (digit == -1) break;
-
-        result = result * base + digit;
-        digits_found = true;
-
-        if (result > 0xFFFF) return default_val;
-    }
-
-    return digits_found ? static_cast<uint16_t>(result) : default_val;
-}
-
-// ====================== IMPROVED TOKENIZER ======================
-
-stdpsram::Vector<TextChunk> Window::tokenize(const stdpsram::String& input)
-{
-    /* <|...|> is not a command. One plain run, so a file name cannot recolor
-       the rest of the window (spec 0.1 #8). The bytes are drawn as written. */
-    stdpsram::Vector<TextChunk> chunks;
-    if (input.empty()) return chunks;
-    PlainTextRef ref{0, static_cast<uint32_t>(input.length())};
-    chunks.emplace_back(ref);
-    return chunks;
-}
-
-stdpsram::Vector<TextChunk> Window::tokenize(const std::string& input)
-{
-    return tokenize(stdpsram::String(input.begin(), input.end()));
-}
-
-
 // ──────────────────────────────────────────────
 // WinDraw() – logical origin fixed at (Posx, Posy) for ALL rotations
 // ──────────────────────────────────────────────
@@ -751,168 +611,27 @@ void Window::paint_body() {
 
 void Window::paint_text() {
     if (use_block_) return;   /* the widget tree draws the block */
-    const int physX = frame_.x, physY = frame_.y;
-    const int rot = frame_.rot, rawW = frame_.rawW, rawH = frame_.rawH;
-
-    // text_mtx is held for the whole text pass: the chunks point into
-    // `content`, and SetText/AppendText on another task would reallocate it
-    // under the reads.
     if (text_mtx) xSemaphoreTake(text_mtx, portMAX_DELAY);
-    if (content_dirty || !isTokenized) {
-        cachedChunks.clear();
-        {
-            auto fresh = tokenize(content);
-            cachedChunks.swap(fresh);
-        }
-        isTokenized   = true;
-        content_dirty = false;
+    if (content.empty()) {
+        if (text_mtx) xSemaphoreGive(text_mtx);
+        return;
     }
-
-    Tstate.color = win_internal_color_text;
-    Tstate.size  = Currentcfg.TextSizeMult;
-    if (Tstate.size < 1) Tstate.size = 1;
-    Tstate.underline = Tstate.strikethrough = Tstate.bold = Tstate.italic = false;
-    Tstate.highlight_bg = 0;
-
-    const int text_rot_flag = (rot & 3) * 4;   // 0,4,8,12
-    // Line height from the font (6x8 -> 8). Widths are measured per run with
-    // fb_text_width, so variable-width fonts wrap where their glyphs end.
-    const int glyph_h = fb_font_line_h(w_font_info);
-    const int line_gap = win_draw_cfg_default.text_line_gap;
-
-    // Physical window rect (already rotation-aware via get_physical_bounds /
-    // the physX/physY + logicalW/H you compute at the top of WinDraw)
-    // (this frame's rect from begin_frame(); currentPhysX/Y used to be the
-    //  previous frame's position here, so a moved window drew its text
-    //  fitted to the old rect for one frame)
-    const int winX = physX;
-    const int winY = physY;
-    const int winW = (rot % 2 == 0) ? rawW : rawH;
-    const int winH = (rot % 2 == 0) ? rawH : rawW;
-
-    // Logical padding – at least 2, and never smaller than half a glyph at
-    // current size so the first line cannot start with ink outside the box.
     const int pad = win_draw_cfg_default.text_pad;
-    const int max_local_x = rawW - pad;
-    const int max_local_y = rawH - pad;
-
-    int curLX = pad;
-    int curLY = pad;
-    int line_max_size = Tstate.size;
-
-    for (const auto& chunk : cachedChunks) {
-        switch (chunk.kind) {
-
-        case TagType::PlainText: {
-            const PlainTextRef* ref = std::get_if<PlainTextRef>(&chunk.content);
-            if (!ref || ref->length == 0) break;
-            if ((size_t)ref->offset + ref->length > content.size()) break;
-
-            if (Tstate.size > line_max_size)
-                line_max_size = Tstate.size;
-
-            const int run_px = fb_text_width(w_font_info, (uint8_t)text_rot_flag,
-                                             content.c_str() + ref->offset, ref->length)
-                               * Tstate.size;                            // advance dir
-            const int run_py = glyph_h * Tstate.size;                    // glyph-row dir
-
-            // Soft-wrap in logical space
-            if (curLX > pad && curLX + run_px > max_local_x) {
-                curLX = pad;
-                curLY += glyph_h * line_max_size + line_gap;
-                line_max_size = Tstate.size;
-            }
-
-            // Past bottom of logical window – stop
-            if (curLY + run_py > max_local_y && curLY > pad)
-                break;
-
-            int drawLX = (curLX < pad) ? pad : curLX;
-            int drawLY = (curLY < pad) ? pad : curLY;
-
-            int rx, ry;
-            wenv_rot_point(drawLX, drawLY, rawW, rawH, rot, rx, ry);
-            int sx = physX + rx;
-            int sy = physY + ry;
-
-            // *** KEY FIX: pull origin so full ink stays inside window ***
-            fit_text_origin_in_window(
-                (uint8_t)text_rot_flag, sx, sy,
-                run_px, run_py,
-                winX, winY, winW, winH
-            );
-
-            // The run is drawn straight from `content` (bytes and length),
-            // so no per-run copy into a std::string any more. markup is off:
-            // window text has its own tags (tokenize), and an ESC byte in
-            // it is drawn as a control character, as before.
-            fb_text_style_t st = fb_text_style(w_font_info, Tstate.color);
-            st.angle = (uint8_t)text_rot_flag;
-            st.size = (uint8_t)Tstate.size;
-            st.draw_bg = (Tstate.highlight_bg != 0);
-            st.bg_color = Tstate.highlight_bg ? Tstate.highlight_bg : win_internal_color_background;
-            st.markup = false;
-            fb_draw_text_n(sx, sy, content.c_str() + ref->offset, ref->length, &st);
-
-            curLX += run_px;
-            if (curLX > max_local_x) {
-                curLX = pad;
-                curLY += glyph_h * line_max_size + line_gap;
-                line_max_size = Tstate.size;
-            }
-            break;
-        }
-
-        case TagType::LineBreak:
-            curLX = pad;
-            curLY += glyph_h * line_max_size + line_gap;
-            line_max_size = Tstate.size;
-            break;
-
-        case TagType::PosChange:
-            if (auto* p = std::get_if<PosTag>(&chunk.content)) {
-                curLX = std::max(pad, std::min((int)p->x, max_local_x));
-                curLY = std::max(pad, std::min((int)p->y, max_local_y));
-                line_max_size = Tstate.size;
-            }
-            break;
-
-        case TagType::SizeChange:
-            if (auto* p = std::get_if<SizeTag>(&chunk.content)) {
-                int s = p->value;
-                if (s >= 1 && s <= win_draw_cfg_default.text_size_max) {
-                    Tstate.size = s;
-                    if (s > line_max_size) line_max_size = s;
-                }
-            }
-            break;
-
-        case TagType::ColorChange:
-            if (auto* p = std::get_if<ColorTag>(&chunk.content))
-                Tstate.color = p->value;
-            break;
-
-        case TagType::HighlightChange:
-            if (auto* p = std::get_if<HighlighterTag>(&chunk.content))
-                Tstate.highlight_bg = p->enabled ? p->color : 0;
-            break;
-
-        case TagType::UnderlineToggle:     Tstate.underline = true;  break;
-        case TagType::UnderlineOff:        Tstate.underline = false; break;
-        case TagType::StrikethroughToggle: Tstate.strikethrough = true;  break;
-        case TagType::StrikethroughOff:    Tstate.strikethrough = false; break;
-        case TagType::BoldToggle:          Tstate.bold = true;  break;
-        case TagType::BoldOff:             Tstate.bold = false; break;
-        case TagType::ItalicToggle:        Tstate.italic = true;  break;
-        case TagType::ItalicOff:           Tstate.italic = false; break;
-        case TagType::None:                break;
-        default:
-            ESP_LOGE(TAG, "paint_text: '%s' has an unknown chunk kind %d, skipped",
-                     Currentcfg.name, (int)chunk.kind);
-            break;
-        }
-    }
-
+    int box_w = frame_.rawW - 2 * pad;
+    int box_h = frame_.rawH - 2 * pad;
+    if (box_w < 1) box_w = 1;
+    if (box_h < 1) box_h = 1;
+    int rx = 0, ry = 0;
+    wenv_rot_point(pad, pad, frame_.rawW, frame_.rawH, frame_.rot, rx, ry);
+    fb_text_style_t st = fb_text_style(w_font_info, win_internal_color_text);
+    st.angle = (uint8_t)((frame_.rot & 3) * 4);
+    int size = Currentcfg.TextSizeMult;
+    if (size < 1) size = 1;
+    if (size > 255) size = 255;
+    st.size = (uint8_t)size;
+    /* Plain bytes. A newline ends a line. There is no tag in this string. */
+    fb_draw_text_box(frame_.x + rx, frame_.y + ry, box_w, box_h,
+                     content.c_str(), content.size(), &st);
     if (text_mtx) xSemaphoreGive(text_mtx);
 }
 
@@ -983,7 +702,6 @@ void Window::SetText(const stdpsram::String& newText)
 {
     if (text_mtx) xSemaphoreTake(text_mtx, portMAX_DELAY);
     content = newText;
-    isTokenized   = false;
     content_dirty = true;
     dirty         = true;
     if (text_mtx) xSemaphoreGive(text_mtx);
@@ -994,11 +712,9 @@ void Window::SetText(const char* newText)
     if (text_mtx) xSemaphoreTake(text_mtx, portMAX_DELAY);
     if (!newText) {
         content.clear();
-        cachedChunks.clear();
     } else {
         content = stdpsram::String(newText);
     }
-    isTokenized   = false;
     content_dirty = true;
     dirty         = true;
     if (text_mtx) xSemaphoreGive(text_mtx);
@@ -1007,10 +723,7 @@ void Window::SetText(const char* newText)
 void Window::ClearText()
 {
     if (text_mtx) xSemaphoreTake(text_mtx, portMAX_DELAY);
-    cachedChunks.clear();
     content.clear();
-    last_content.clear();
-    isTokenized   = false;
     content_dirty = true;
     dirty         = true;
     if (text_mtx) xSemaphoreGive(text_mtx);
@@ -1021,7 +734,6 @@ void Window::ClearText()
 void Window::SetText(std::string_view text) {
     if (text_mtx) xSemaphoreTake(text_mtx, portMAX_DELAY);
     content = stdpsram::String(text.data(), text.size());
-    isTokenized = false;
     content_dirty = true;
     dirty = true;
     if (text_mtx) xSemaphoreGive(text_mtx);
@@ -1030,7 +742,6 @@ void Window::SetText(std::string_view text) {
 void Window::SetText(const std::string& newText) {
     if (text_mtx) xSemaphoreTake(text_mtx, portMAX_DELAY);
     content = stdpsram::String(newText.begin(), newText.end());
-    isTokenized = false;
     content_dirty = true;
     dirty = true;
     if (text_mtx) xSemaphoreGive(text_mtx);
@@ -1041,7 +752,6 @@ void Window::SetText(const std::string& newText) {
 void Window::AppendText(const stdpsram::String& moreText) {
     if (text_mtx) xSemaphoreTake(text_mtx, portMAX_DELAY);
     content.append(moreText);
-    isTokenized = false;
     content_dirty = true;
     dirty = true;
     if (text_mtx) xSemaphoreGive(text_mtx);
@@ -1050,40 +760,10 @@ void Window::AppendText(const stdpsram::String& moreText) {
 void Window::AppendText(const std::string& moreText) {
     if (text_mtx) xSemaphoreTake(text_mtx, portMAX_DELAY);
     content.append(stdpsram::String(moreText.begin(), moreText.end()));
-    isTokenized = false;
     content_dirty = true;
     dirty = true;
     if (text_mtx) xSemaphoreGive(text_mtx);
 }
-/*
-void Window::ClearText() {
-    // Destroy chunks first while allocator is still healthy, then strings
-    cachedChunks.clear();
-    cachedChunks.shrink_to_fit();   // release PSRAM capacity held by the vector
-    content.clear();
-    last_content.clear();
-    isTokenized = false;
-    content_dirty = true;
-    dirty = true;
-}*/
-
-//remember, dumbass,
-/*
-SetText()
-    ↓
-content changes
-    ↓
-isTokenized = false
-    ↓
-WinDraw()
-    ↓
-tokenize(content)   (only once)
-    ↓
-cachedChunks
-    ↓
-render cached chunks every frame
-*/
-
 
 // WindowManager constructor - initialize members
 WindowManager::WindowManager() 
@@ -1136,7 +816,7 @@ bool WindowManager::registerWindow(std::shared_ptr<Window> window) {
     }
 
     // Bounds check - adjust window position if it overlaps toolbar
-    if (m_toolbarConfig.showToolbar) {
+    if (m_toolbarConfig.showToolbar && window != toolbar_win_) {
         uint16_t offset = GetToolbarOffset();
         
         switch(m_toolbarConfig.tb_rot) {
@@ -1162,9 +842,9 @@ bool WindowManager::registerWindow(std::shared_ptr<Window> window) {
                 }
                 break;
                 
-            case 2: // Bottom
-                if (window->wi_sizing.Ypos + window->wi_sizing.Height > v_env.clamped_screen_dim_h - offset) {
-                    int new_y = v_env.clamped_screen_dim_h - offset - window->wi_sizing.Height;
+            case 2: // Bottom. offset is the start inset (0); the bar is still TB_BAR_PX.
+                if (window->wi_sizing.Ypos + window->wi_sizing.Height > v_env.clamped_screen_dim_h - TB_BAR_PX) {
+                    int new_y = v_env.clamped_screen_dim_h - TB_BAR_PX - window->wi_sizing.Height;
                     if (new_y < 0) new_y = 0;
                     ESP_LOGW(TAG, "Window overlapped bottom toolbar, moving from Y=%d to %d", 
                              window->wi_sizing.Ypos, new_y);
@@ -1174,8 +854,8 @@ bool WindowManager::registerWindow(std::shared_ptr<Window> window) {
                 break;
                 
             case 3: // Right
-                if (window->wi_sizing.Xpos + window->wi_sizing.Width > v_env.clamped_screen_dim_w - offset) {
-                    int new_x = v_env.clamped_screen_dim_w - offset - window->wi_sizing.Width;
+                if (window->wi_sizing.Xpos + window->wi_sizing.Width > v_env.clamped_screen_dim_w - TB_BAR_PX) {
+                    int new_x = v_env.clamped_screen_dim_w - TB_BAR_PX - window->wi_sizing.Width;
                     if (new_x < 0) new_x = 0;
                     ESP_LOGW(TAG, "Window overlapped right toolbar, moving from X=%d to %d", 
                              window->wi_sizing.Xpos, new_x);
@@ -1298,19 +978,6 @@ void WindowManager::ClampToArea(s_bounds_16u bounds, std::shared_ptr<Window> win
 
 
 
-// Add these helper functions at the top (after includes)
-static void draw_toolbar_background(int x, int y, int width, int height, uint16_t color) {
-    fb_rect(true, 1, x, y, width, height, color, color);
-}
-
-static void draw_toolbar_text(int x, int y, const char* text, uint16_t text_color) {
-    if (!text || !text[0]) return;
-    fb_text_style_t st = fb_text_style(ui_font(UI_FONT_8), text_color);
-    st.draw_bg = true;
-    st.bg_color = 0x0000;
-    fb_draw_text(x, y, text, &st);
-}
-
 // NEW: Implementation in WindowManager class
 uint16_t WindowManager::GetAvailableWidth() {
     Lock guard(*this);
@@ -1318,7 +985,7 @@ uint16_t WindowManager::GetAvailableWidth() {
     
     // For left/right toolbars, subtract width
     if (m_toolbarConfig.tb_rot == 1 || m_toolbarConfig.tb_rot == 3) {
-        return v_env.clamped_screen_dim_w - 32;  // toolbar takes 32px on sides
+        return v_env.clamped_screen_dim_w - TB_BAR_PX;
     }
     return v_env.clamped_screen_dim_w;
 }
@@ -1329,7 +996,7 @@ uint16_t WindowManager::GetAvailableHeight() {
     
     // For top/bottom toolbars, subtract height
     if (m_toolbarConfig.tb_rot == 0 || m_toolbarConfig.tb_rot == 2) {
-        return v_env.clamped_screen_dim_h - 24;  // toolbar takes 24px on top/bottom
+        return v_env.clamped_screen_dim_h - TB_BAR_PX;
     }
     return v_env.clamped_screen_dim_h;
 }
@@ -1339,8 +1006,8 @@ uint16_t WindowManager::GetToolbarOffset() {
     if (!m_toolbarConfig.showToolbar) return 0;
     
     switch(m_toolbarConfig.tb_rot) {
-        case 0: return 24;  // top: windows start 24px down
-        case 1: return 32;  // left: windows start 32px right
+        case 0: return TB_BAR_PX;  // top
+        case 1: return TB_BAR_PX;  // left
         case 2: return 0;   // bottom: windows start at top
         case 3: return 0;   // right: windows start at left
         default: return 0;
@@ -1354,7 +1021,7 @@ void WindowManager::SetToolbarActive(bool on) {
     if (on && !toolbar_win_) {
         WindowCfg cfg{};
         cfg.win_width = v_env.screen_dim_w;
-        cfg.win_height = 28;
+        cfg.win_height = TB_BAR_PX;
         toolbar_win_ = std::make_shared<Toolbar>(cfg);
         toolbar_win_->claim_os_layer();
         registerWindow(toolbar_win_);
@@ -1363,6 +1030,7 @@ void WindowManager::SetToolbarActive(bool on) {
         addToolbarIco(ico_wifi);
         addToolbarIco(ico_bat);
     }
+    place_toolbar();
     // Hidden, not unregistered: the toolbar window stays in `windows`.
     // Hiding it exposes its rect, so the background is repainted there.
     if (!on && toolbar_win_ && toolbar_win_->is_shown()) {
@@ -1381,6 +1049,7 @@ void WindowManager::setToolbarRot(uint8_t new_rot) {
     Lock guard(*this);
     if (new_rot > 3) new_rot = 0;
     m_toolbarConfig.tb_rot = new_rot;
+    place_toolbar();
     tb_dirty = true;
     windows_repositioned = false;  // Need to reposition windows again
 }
@@ -1392,6 +1061,7 @@ void WindowManager::addToolbarIco(s_bmp_t& icon) {
         if (!m_toolbarConfig.ref_iconptrs[i]) {
             m_toolbarConfig.ref_iconptrs[i] = &icon;
             m_toolbarConfig.icons_shown = (toolbar_items_t)(m_toolbarConfig.icons_shown | (1 << i));
+            if (toolbar_win_) toolbar_win_->apply(m_toolbarConfig);
             tb_dirty = true;
             break;
         }
@@ -1405,10 +1075,31 @@ void WindowManager::SetToolbarText(const char* text) {
     } else {
         toolbar_text.clear();
     }
+    if (toolbar_win_) toolbar_win_->set_text(toolbar_text.c_str());
     tb_dirty = true;
 }
 
 
+
+void WindowManager::place_toolbar()
+{
+    if (!toolbar_win_ || !m_toolbarConfig.showToolbar) return;
+    int sw = v_env.clamped_screen_dim_w;
+    int sh = v_env.clamped_screen_dim_h;
+    if (sw < TB_BAR_PX) sw = TB_BAR_PX;
+    if (sh < TB_BAR_PX) sh = TB_BAR_PX;
+    int x = 0, y = 0, w = sw, h = TB_BAR_PX;
+    switch (m_toolbarConfig.tb_rot) {
+        case 1: w = TB_BAR_PX; h = sh; break;
+        case 2: y = sh - TB_BAR_PX; break;
+        case 3: x = sw - TB_BAR_PX; w = TB_BAR_PX; h = sh; break;
+        default: break;
+    }
+    toolbar_win_->set_position((uint16_t)x, (uint16_t)y, false);
+    toolbar_win_->set_size((uint16_t)w, (uint16_t)h);
+    toolbar_win_->apply(m_toolbarConfig);
+    if (!toolbar_text.empty()) toolbar_win_->set_text(toolbar_text.c_str());
+}
 
 void WindowManager::DrawToolBar() {
     /* The toolbar is a window. This only marks it dirty; paint() draws it.
@@ -1429,7 +1120,7 @@ void WindowManager::RepositionAllWindows() {
     bool moved = false;
     
     for (auto& win : windows) {
-        if (!win) continue;
+        if (!win || win == toolbar_win_) continue;
         
         int physX, physY, physW, physH;
         win->get_physical_bounds(physX, physY, physW, physH);
@@ -1474,7 +1165,7 @@ void WindowManager::RepositionAllWindows() {
             }
                 
             case 2: { // bottom toolbar
-                int max_phys_y = v_env.clamped_screen_dim_h - offset - physH;
+                int max_phys_y = v_env.clamped_screen_dim_h - TB_BAR_PX - physH;
                 if (physY > max_phys_y) {
                     int delta = physY - max_phys_y;
                     // Check if moving would exceed the top of screen
@@ -1492,7 +1183,7 @@ void WindowManager::RepositionAllWindows() {
             }
                 
             case 3: { // right toolbar
-                int max_phys_x = v_env.clamped_screen_dim_w - offset - physW;
+                int max_phys_x = v_env.clamped_screen_dim_w - TB_BAR_PX - physW;
                 if (physX > max_phys_x) {
                     int delta = physX - max_phys_x;
                     // Check if moving would exceed the left edge of screen
@@ -2249,39 +1940,85 @@ Toolbar::Toolbar(const WindowCfg& cfg)
     root = ui_w_box(nullptr, cfg.win_width, cfg.win_height);
     if (root) {
         root->style = style;
-        title_ = ui_w_title(root, cfg.name[0] ? cfg.name : "toolbar");
-        if (title_) {
-            title_->w = cfg.win_width;
-            title_->h = 14;
-        }
-        ui_w_layout_v(root);
+        title_ = ui_w_title(root, Currentcfg.name);
     }
 }
 
 void Toolbar::set_text(const char* text)
 {
-    if (title_) title_->text = text;
+    if (title_) title_->text = text ? text : "";
     dirty = true;
 }
 
 void Toolbar::set_items(toolbar_items_t items)
 {
     cfg_.icons_shown = items;
+    layout_bar();
+}
+
+void Toolbar::apply(const toolbarconfig& cfg)
+{
+    cfg_ = cfg;
+    layout_bar();
+}
+
+void Toolbar::layout_bar()
+{
+    const int w = wi_sizing.Width;
+    const int h = wi_sizing.Height;
+    const bool side = h > w;
+    int n = 0;
+    for (int i = 0; i < 16; ++i) {
+        if (cfg_.ref_iconptrs[i] && (cfg_.icons_shown & (1 << i))) n++;
+    }
+    if (!title_) return;
+    if (side) {
+        title_->visible = false;
+        return;
+    }
+    title_->visible = true;
+    title_->x = 2;
+    title_->y = 0;
+    int tw = w - 4 - n * 18;
+    if (tw < 8) tw = 8;
+    title_->w = (int16_t)tw;
+    title_->h = (int16_t)h;
     dirty = true;
 }
 
 void Toolbar::DrawToolBar()
 {
-    /* Status icons. Window::paint already drew the widget tree. */
-    int x = wi_sizing.Xpos + 2;
-    int y = wi_sizing.Ypos + 4;
+    /* Icons sit on the free end of the bar. The title widget owns the rest. */
+    const int x0 = (int)currentPhysX;
+    const int y0 = (int)currentPhysY;
+    const int w = wi_sizing.Width;
+    const int h = wi_sizing.Height;
+    const bool side = h > w;
+    int n = 0;
+    for (int i = 0; i < 16; ++i) {
+        if (cfg_.ref_iconptrs[i] && (cfg_.icons_shown & (1 << i))) n++;
+    }
+    int x, y, dx, dy;
+    if (side) {
+        x = x0 + (w - 16) / 2;
+        y = y0 + 4;
+        dx = 0;
+        dy = 18;
+    } else {
+        x = x0 + w - 2 - n * 18;
+        if (x < x0) x = x0;
+        y = y0 + (h - 16) / 2;
+        dx = 18;
+        dy = 0;
+    }
     for (int i = 0; i < 16; ++i) {
         if (!cfg_.ref_iconptrs[i]) continue;
         if (!(cfg_.icons_shown & (1 << i))) continue;
+        if (x + 16 > x0 + w || y + 16 > y0 + h) break;
         const uint8_t* bits = (const uint8_t*)cfg_.ref_iconptrs[i]->data;
         icon_draw_1bit(x, y, 16, 16, bits, 0xFFFF);
-        x += 18;
-        if (x + 16 > wi_sizing.Xpos + wi_sizing.Width) break;
+        x += dx;
+        y += dy;
     }
 }
 
