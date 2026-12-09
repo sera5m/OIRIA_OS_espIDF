@@ -120,6 +120,15 @@ static void fill_row128(uint16_t* dst, int width, uint16_t color)
     const int n128 = width / 8;
     if (n128 > 0) {
         fill_row128_body(dst, n128, c32);
+#if defined(CONFIG_IDF_TARGET_ESP32S3)
+        /* One line in idf.py monitor the first time a 128-bit fill returns.
+           No line means it died in the store. */
+        static int announced;
+        if (!announced) {
+            announced = 1;
+            ESP_LOGI(TAG, "128-bit fill returned");
+        }
+#endif
         dst += n128 * 8;
         width -= n128 * 8;
     }
