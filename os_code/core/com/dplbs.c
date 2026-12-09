@@ -25,7 +25,6 @@ extern void      notification_system_init(void);
 extern void      hr_metrics_init(void);
 extern void      hr_live_init(void);
 extern void      hr_profile_init(void);
-extern void register_settings(void);
 extern void      ble_link_start(void);
 extern void      bootloader_final_app(void);
 extern wake_check_t boot_check_why_awake(void);
@@ -232,7 +231,6 @@ static void run_state(dplbs_state_t s, dplbs_ctx_t* ctx) {
             motion_start();
             hr_live_init();
             hr_profile_init();
-            register_settings();
             ble_link_start();
             boot_ui_stage("[HEAVY HW]", "sensors + BLE", true);
             break;

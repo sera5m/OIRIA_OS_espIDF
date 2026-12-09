@@ -65,7 +65,6 @@
  
  #include "os_code/core/rShell/rshell_appFramework.hpp"
 #include "os_code/core/rShell/rshell_appmanager.hpp"
- #include "os_code/applications/watch/MS_watchapp.hpp"
  
  #include "esp_task_wdt.h"
  #include "esp_system.h"

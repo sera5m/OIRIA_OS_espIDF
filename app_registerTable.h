@@ -3,18 +3,9 @@
 //originally in the application bootloader final app
 
 
-#define App_reg_table \
-    register_watch(); \
-    register_menu(); \
-    register_fileviewer(); \
-    register_pong(); \
-    register_toplethos(); \
-    register_siggen(); \
-    register_scope(); \
-    register_health(); \
-    register_snake(); \
-    register_2048(); \
-    register_browser();
+// Empty: the applications are out of the build (os_code/applications/_deprecated).
+// A new app adds its register_xxx(); line here, with its extern declaration.
+#define App_reg_table
 
 #define Register_appTable() \
     do { \

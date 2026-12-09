@@ -10,7 +10,7 @@
 #include "os_code/core/rShell/rshell_appmanager.hpp"
 #include "os_code/core/window_env/MWenv.hpp"
 #include "os_code/core/window_env/Canvas.hpp"
-#include "os_code/applications/siglab/trace_plot.hpp"
+#include "os_code/applications/_deprecated/siglab/trace_plot.hpp"
 #include "os_code/middle_layer/input/hid_t.h"
 #include "os_code/middle_layer/input/input_handler.hpp"
 

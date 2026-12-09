@@ -15,7 +15,7 @@
 #include "os_code/core/rShell/rshell_appFramework.hpp"
 #include "os_code/core/rShell/rshell_appmanager.hpp"
 #include "os_code/core/window_env/MWenv.hpp"
-#include "os_code/applications/menu/app_menu.hpp"
+#include "os_code/applications/_deprecated/menu/app_menu.hpp"
 #include "os_code/middle_layer/input/input_handler.hpp"
 #include "os_code/middle_layer/input/hid_t.h"
 #include "os_code/middle_layer/input/inputProscessorTask/ipt_x.hpp"

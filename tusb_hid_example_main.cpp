@@ -62,17 +62,7 @@
 #include "os_code/middle_layer/input/inputProscessorTask/ipt_x.hpp"
 #include "os_code/core/rShell/rshell_appFramework.hpp"
 
-#include "os_code/applications/watch/MS_watchapp.hpp"
 #include "os_code/applications/discord/discord_rpc.h"
-#include "os_code/applications/fileviewer/MS_file_viewer.hpp"
-#include "os_code/applications/menu/app_menu.hpp"
-#include "os_code/applications/pong/MS_pongapp.hpp"
-#include "os_code/applications/snake/MS_snakeapp.hpp"
-#include "os_code/applications/2048/MS_2048app.hpp"
-#include "os_code/applications/browser/MS_browserapp.hpp"
-#include "os_code/applications/toplethosApp/MS_toplethosapp.hpp"
-#include "os_code/applications/siggen/MS_siggenapp.hpp"
-#include "os_code/applications/scope/MS_scopeapp.hpp"
 
 #include "app_registerTable.h"
 
@@ -464,7 +454,6 @@ extern TaskHandle_t core2TaskHandle;
 
 //forward declarations for further bootfuncts
 //void register_watch();
-extern void register_health();
 //void register_menu();
 
 
@@ -720,12 +709,11 @@ static void bootloader_final_app() {
     Register_appTable();
 
     if (boot_runs_apps_locally(role)) {
-        auto watchapp = manager.open_app("WatchApp");
-        if (!watchapp) {
-            ESP_LOGE(TAG, "Failed to launch WatchApp");
-        }
+        // The applications are out of the build (os_code/applications/_deprecated),
+        // so there is nothing to open here until the OS rework adds a first app.
+        ESP_LOGI(TAG, "no applications registered; nothing to launch");
     } else {
-        ESP_LOGI(TAG, "tyrant: waiting for puppet DOM (no local WatchApp)");
+        ESP_LOGI(TAG, "tyrant: waiting for puppet DOM (no local app)");
     }
 
     send_discord_rpc_msg("THEY GLOW YOU SHINE");
