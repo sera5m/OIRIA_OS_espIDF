@@ -21,7 +21,8 @@ mkdir -p "$OBJ"
 
 INC=(-I"$ROOT" -I"$ROOT/hardware/drivers/lcd/fb" \
      -I"$ROOT/hardware/drivers/lcd/fb/host_test/stubs" \
-     -I"$ROOT/os_code/core/window_env")
+     -I"$ROOT/os_code/core/window_env" \
+     -DSCREEN_W=640 -DSCREEN_H=640)
 
 cc_one() {
     "$CC" -std=gnu11 -O2 "${INC[@]}" -c "$1" -o "$2" || exit 1

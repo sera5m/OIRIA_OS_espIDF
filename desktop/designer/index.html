@@ -15,28 +15,34 @@
   button, select, input, textarea { font: inherit; color: inherit; background: #1c2030;
     border: 1px solid #3a4054; border-radius: 4px; padding: 4px 8px; }
   button { cursor: pointer; }
+  button.on { border-color: #f080ff; }
   button:hover { border-color: #7b9cff; }
   #app { display: grid; grid-template-columns: 140px 1fr 280px; height: calc(100% - 42px); }
   aside { overflow: auto; padding: 8px; border-right: 1px solid #2a2e3a; }
   #side { border-right: 0; border-left: 1px solid #2a2e3a; }
-  #palette button { display: block; width: 100%; text-align: left; margin: 0 0 6px; }
+  #palette button, #addwin, #example { display: block; width: 100%; text-align: left; margin: 0 0 6px; }
   main { overflow: auto; padding: 16px; }
   #stage { position: relative; width: 720px; height: 840px; background: #000;
     box-shadow: 0 0 0 1px #3a4054; }
   #view { width: 720px; height: 840px; image-rendering: pixelated; display: block; background: #000; }
   #overlay { position: absolute; inset: 0; }
   .hit { position: absolute; outline: 1px dashed rgba(123,156,255,.45); }
-  .hit.on { outline: 1px solid #f080ff; z-index: 2; }
+  .hit.on { outline: 1px solid #f080ff; z-index: 3; }
+  .hit.win { outline: 1px solid rgba(90,140,255,.7); z-index: 1; }
+  .hit.win.on { outline: 1px solid #7bff; }
   .handle { position: absolute; right: -3px; bottom: -3px; width: 8px; height: 8px;
     background: #f080ff; cursor: nwse-resize; }
-  #tree { margin-bottom: 12px; }
+  #tree { margin: 8px 0 12px; }
   .row { padding: 2px 4px; cursor: pointer; white-space: nowrap; }
   .row.on { background: #2a2040; }
   label { display: block; margin: 6px 0 2px; color: #9aa; }
-  #props input[type="text"], #props input[type="number"], #props textarea, #props select { width: 100%; }
-  #props textarea { min-height: 72px; resize: vertical; }
+  #props input[type="text"], #props input[type="number"], #props textarea, #props select,
+  #screenbox input { width: 100%; }
+  #props textarea { min-height: 64px; resize: vertical; }
   .grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
   .rowbtns { display: flex; gap: 6px; margin-top: 10px; }
+  #log { margin-top: 12px; color: #c8c4d4; font-family: ui-monospace, monospace;
+    font-size: 12px; white-space: pre-wrap; }
 </style>
 </head>
 <body>
@@ -45,58 +51,78 @@
   <button id="save" type="button">Save</button>
   <button id="openbtn" type="button">Open</button>
   <input id="file" type="file" accept=".wdm,text/plain" hidden>
-  <button id="example" type="button">Example</button>
+  <button id="mode" type="button">Try clicks</button>
   <span id="status"></span>
 </header>
 <div id="app">
   <aside id="palette"></aside>
   <main><div id="stage"><img id="view" alt=""><div id="overlay"></div></div></main>
   <aside id="side">
+    <div id="screenbox"></div>
+    <button id="addwin" type="button">Add window</button>
+    <button id="example" type="button">Example</button>
     <div id="tree"></div>
     <form id="props"></form>
+    <div id="log"></div>
   </aside>
 </div>
 <script>
-const SCALE = 3;
-const PANEL_W = 240, PANEL_H = 280;
+const MAX = 640;
 const THEME = { fg: "D69A", bg: "0000", accent: "7BFF", border: "2945" };
 const PALETTE = [
-  ["title", "Title", 240, 16, "Title"],
+  ["title", "Title", 160, 16, "Title"],
   ["label", "Label", 120, 10, "Label"],
   ["button", "Button", 80, 22, "Button"],
-  ["bar", "Bar", 160, 12, ""],
+  ["bar", "Bar", 140, 12, ""],
   ["arc", "Arc", 48, 48, ""],
   ["spark", "Spark", 140, 36, "2 5 3 8 4 9"],
-  ["text", "Text", 220, 56, "Text that wraps in the box."],
-  ["list", "List", 160, 44, ""],
-  ["box", "Box", 120, 72, ""]
+  ["text", "Text", 180, 48, "Text that wraps in the box."],
+  ["list", "List", 140, 44, ""],
+  ["box", "Box", 100, 60, ""]
 ];
 
+let screen = { w: 240, h: 280, bg: "0000" };
+let windows = [];
 let nodes = [];
+let winSeq = 1;
 let seq = 1;
 let sel = null;
+let selWin = null;
+let tryMode = false;
 let drag = null;
 let timer = 0;
+let logLines = [];
 
 const $ = (id) => document.getElementById(id);
-function kids(id) { return nodes.filter(n => n.parent === id); }
+function scaleOf() {
+  const m = Math.max(screen.w, screen.h);
+  if (m >= 520) return 1;
+  if (m > 340) return 2;
+  return 3;
+}
 function byId(id) { return nodes.find(n => n.id === id) || null; }
+function byWin(id) { return windows.find(w => w.id === id) || null; }
+function kids(win, parent) {
+  return nodes.filter(n => n.win === win && n.parent === parent);
+}
 
 function fresh(type, w, h, text) {
-  const n = {
-    id: seq++, parent: null, type, x: 8, y: 8, w, h,
+  return {
+    id: seq++, win: null, parent: null, type, x: 4, y: 4, w, h,
     v: type === "bar" || type === "arc" ? 6 : 0,
     m: type === "list" ? 3 : (type === "bar" || type === "arc" ? 10 : 1),
-    font: 8, focus: false, text: text || "",
-    fg: THEME.fg, bg: type === "button" || type === "title" || type === "spark" ? "1082" : THEME.bg,
+    font: 8, focus: false, text: text || "", onclick: "",
+    fg: THEME.fg,
+    bg: type === "button" || type === "title" || type === "spark" ? "1082" : THEME.bg,
     accent: THEME.accent, border: THEME.border
   };
-  return n;
 }
 
 function absOf(n) {
   let x = n.x, y = n.y, p = byId(n.parent);
   while (p) { x += p.x; y += p.y; p = byId(p.parent); }
+  const w = byWin(n.win);
+  if (w) { x += w.x; y += w.y; }
   return { x, y };
 }
 
@@ -116,17 +142,22 @@ function lineOf(n, depth) {
   s += " v=" + (n.v|0) + " m=" + (n.m|0) + " font=" + (n.font >= 12 ? 16 : 8);
   if (n.focus) s += " focus";
   s += " fg=" + hex(n.fg) + " bg=" + hex(n.bg) + " accent=" + hex(n.accent) + " border=" + hex(n.border);
+  if (n.type === "button" && n.onclick) s += " onclick=" + esc(n.onclick);
   if (wantsQuote(n)) s += " " + esc(n.text);
   return s;
 }
 function serialize() {
-  const out = [];
-  (function walk(parent, depth) {
-    for (const n of kids(parent)) {
-      out.push(lineOf(n, depth));
-      walk(n.id, depth + 1);
-    }
-  })(null, 0);
+  const out = ["screen " + (screen.w|0) + " " + (screen.h|0) + " bg=" + hex(screen.bg)];
+  for (const w of windows) {
+    out.push("window " + [w.x|0, w.y|0, w.w|0, w.h|0].join(" ")
+      + " bg=" + hex(w.bg) + " border=" + hex(w.border) + " " + esc(w.title));
+    (function walk(parent, depth) {
+      for (const n of kids(w.id, parent)) {
+        out.push(lineOf(n, depth));
+        walk(n.id, depth + 1);
+      }
+    })(null, 1);
+  }
   return out.join("\n") + "\n";
 }
 
@@ -156,118 +187,239 @@ function lex(rest) {
   }
   return tok;
 }
+
 function parseWdm(text) {
-  const built = [];
-  const stack = [null];
-  let idn = 1;
-  text.split(/\r?\n/).forEach((raw, idx) => {
-    let depth = 0;
-    while (raw[depth] === " ") depth++;
-    if (depth === raw.length || raw[depth] === "#") return;
-    if (depth % 2) throw new Error("line " + (idx + 1) + ": indent is two spaces");
-    depth /= 2;
-    if (depth >= stack.length) throw new Error("line " + (idx + 1) + ": indent has no parent");
-    const tok = lex(raw.slice(depth * 2));
-    if (!tok.length) return;
-    const type = tok[0].s;
+  const builtW = [];
+  const builtN = [];
+  let scr = { w: 240, h: 280, bg: "0000" };
+  let cur = null;
+  let explicit = false;
+  const stack = [];
+  let idn = 1, wid = 1;
+  function takeNums(tok) {
     const nums = [];
-    const n = fresh(type, 0, 0, "");
-    n.id = idn++;
-    n.parent = stack[depth];
+    const extra = { title: "", bg: "", border: "", onclick: "" };
+    const flags = {};
     for (let t = 1; t < tok.length; t++) {
       const k = tok[t];
-      if (k.q) { n.text = k.s; continue; }
-      if (k.s === "focus") { n.focus = true; continue; }
+      if (k.q) { extra.title = k.s; continue; }
+      if (k.s === "focus") { flags.focus = true; continue; }
       const eq = k.s.indexOf("=");
       if (eq > 0) {
         const key = k.s.slice(0, eq), val = k.s.slice(eq + 1);
-        if (key === "v") n.v = parseInt(val, 10) || 0;
-        else if (key === "m") n.m = parseInt(val, 10) || 1;
-        else if (key === "font") n.font = parseInt(val, 10) || 8;
-        else if (key === "fg" || key === "bg" || key === "accent" || key === "border") n[key] = hex(val);
+        if (key === "onclick" && val === "" && tok[t + 1] && tok[t + 1].q) {
+          extra.onclick = tok[++t].s;
+          continue;
+        }
+        if (key === "v" || key === "m" || key === "font") flags[key] = parseInt(val, 10) || 0;
+        else if (key === "fg" || key === "bg" || key === "accent" || key === "border") extra[key] = hex(val);
+        else if (key === "onclick") extra.onclick = val;
         continue;
       }
       if (nums.length < 4) nums.push(parseInt(k.s, 10) || 0);
     }
-    if (nums.length < 4) throw new Error("line " + (idx + 1) + ": need x y w h");
-    n.x = nums[0]; n.y = nums[1]; n.w = nums[2]; n.h = nums[3];
-    built.push(n);
-    stack.length = depth + 1;
-    stack.push(n.id);
+    return { nums, extra, flags };
+  }
+  text.split(/\r?\n/).forEach((raw, idx) => {
+    const at = "line " + (idx + 1) + ": ";
+    let depth = 0;
+    while (raw[depth] === " ") depth++;
+    if (depth === raw.length || raw[depth] === "#") return;
+    if (depth % 2) throw new Error(at + "indent is two spaces");
+    depth /= 2;
+    const tok = lex(raw.slice(depth * 2));
+    if (!tok.length) return;
+    const type = tok[0].s;
+    const got = takeNums(tok);
+    if (type === "screen") {
+      if (got.nums.length < 2) throw new Error(at + "screen needs width and height");
+      scr.w = got.nums[0]; scr.h = got.nums[1];
+      if (got.extra.bg) scr.bg = got.extra.bg;
+      return;
+    }
+    if (type === "window") {
+      if (got.nums.length < 4) throw new Error(at + "window needs x y w h");
+      explicit = true;
+      cur = { id: wid++, x: got.nums[0], y: got.nums[1], w: got.nums[2], h: got.nums[3],
+        title: got.extra.title || "Window", bg: got.extra.bg || "0000", border: got.extra.border || "2945" };
+      builtW.push(cur);
+      stack.length = 0;
+      return;
+    }
+    if (!cur) {
+      cur = { id: wid++, x: 0, y: 0, w: scr.w, h: scr.h, title: "Window", bg: scr.bg, border: "2945" };
+      builtW.push(cur);
+    }
+    const slot = explicit ? depth - 1 : depth;
+    if (explicit && depth < 1) throw new Error(at + "widget must be inside a window");
+    const n = fresh(type, 0, 0, "");
+    n.id = idn++;
+    n.win = cur.id;
+    n.parent = slot <= 0 ? null : stack[slot - 1];
+    if (slot > 0 && (n.parent == null)) throw new Error(at + "indent has no parent");
+    if (got.nums.length < 4) throw new Error(at + "need x y w h");
+    n.x = got.nums[0]; n.y = got.nums[1]; n.w = got.nums[2]; n.h = got.nums[3];
+    if (got.flags.v != null) n.v = got.flags.v;
+    if (got.flags.m != null) n.m = got.flags.m || 1;
+    if (got.flags.font != null) n.font = got.flags.font || 8;
+    if (got.flags.focus) n.focus = true;
+    if (got.extra.fg) n.fg = got.extra.fg;
+    if (got.extra.bg) n.bg = got.extra.bg;
+    if (got.extra.accent) n.accent = got.extra.accent;
+    if (got.extra.border) n.border = got.extra.border;
+    if (got.extra.onclick) n.onclick = got.extra.onclick;
+    n.text = got.extra.title || "";
+    builtN.push(n);
+    stack[slot] = n.id;
+    stack.length = slot + 1;
   });
-  nodes = built;
+  screen = scr;
+  windows = builtW;
+  nodes = builtN;
+  winSeq = wid;
   seq = idn;
-  sel = built.length ? built[0].id : null;
+  selWin = builtW.length ? builtW[0].id : null;
+  sel = null;
+  fillScreen();
+  fit();
+}
+
+function clampScreen(n) {
+  n = n | 0;
+  if (n < 1) n = 1;
+  if (n > MAX) n = MAX;
+  return n;
+}
+function fillScreen() {
+  const box = $("screenbox");
+  box.innerHTML = "";
+  const g = document.createElement("div");
+  g.className = "grid2";
+  function cell(name, val, fn) {
+    const w = document.createElement("div");
+    const l = document.createElement("label");
+    l.textContent = name;
+    const i = document.createElement("input");
+    i.type = name === "bg" ? "text" : "number";
+    i.value = val;
+    i.oninput = () => fn(i.value);
+    w.appendChild(l); w.appendChild(i); g.appendChild(w);
+  }
+  cell("screen w", screen.w, v => { screen.w = clampScreen(v); fit(); schedule(); });
+  cell("screen h", screen.h, v => { screen.h = clampScreen(v); fit(); schedule(); });
+  cell("screen bg", screen.bg, v => { screen.bg = hex(v); schedule(); });
+  box.appendChild(g);
+}
+function fit() {
+  const s = scaleOf();
+  $("stage").style.width = (screen.w * s) + "px";
+  $("stage").style.height = (screen.h * s) + "px";
+  $("view").style.width = (screen.w * s) + "px";
+  $("view").style.height = (screen.h * s) + "px";
+}
+
+function addWindow() {
+  const w = {
+    id: winSeq++,
+    x: 8 + windows.length * 14,
+    y: 8 + windows.length * 14,
+    w: Math.max(80, Math.min(180, screen.w - 16)),
+    h: Math.max(60, Math.min(120, screen.h - 16)),
+    title: "Window " + (windows.length + 1),
+    bg: "0000",
+    border: "2945"
+  };
+  windows.push(w);
+  selWin = w.id;
+  sel = null;
+  paint();
+  schedule();
 }
 
 function addWidget(type, w, h, text) {
+  if (!windows.length) addWindow();
   const n = fresh(type, w, h, text);
   const cur = byId(sel);
-  if (cur && (cur.type === "box" || cur.type === "list")) n.parent = cur.id;
-  else if (cur) n.parent = cur.parent;
-  if (n.parent != null) { n.x = 4; n.y = 4; }
-  else n.y = 8 + (kids(null).length % 8) * 16;
+  n.win = cur ? cur.win : selWin;
+  if (!byWin(n.win)) n.win = windows[windows.length - 1].id;
+  if (cur && cur.win === n.win && (cur.type === "box" || cur.type === "list")) n.parent = cur.id;
   nodes.push(n);
   if (type === "list") {
     ["One", "Two", "Three"].forEach(name => {
       const c = fresh("label", 0, 0, name);
-      c.parent = n.id; c.x = 0; c.y = 0; c.w = 0; c.h = 0;
+      c.win = n.win; c.parent = n.id; c.x = 0; c.y = 0; c.w = 0; c.h = 0;
       nodes.push(c);
     });
     n.m = 3; n.h = 44;
   }
   sel = n.id;
+  selWin = n.win;
   paint();
   schedule();
 }
 
 function removeNode(id) {
   const drop = new Set();
-  (function mark(i) { drop.add(i); kids(i).forEach(c => mark(c.id)); })(id);
+  (function mark(i) { drop.add(i); kids(byId(i).win, i).forEach(c => mark(c.id)); })(id);
   nodes = nodes.filter(n => !drop.has(n.id));
   if (drop.has(sel)) sel = null;
+}
+function removeWindow(id) {
+  windows = windows.filter(w => w.id !== id);
+  nodes = nodes.filter(n => n.win !== id);
+  if (selWin === id) selWin = windows.length ? windows[0].id : null;
+  if (sel && !byId(sel)) sel = null;
 }
 
 function moveSibling(id, dir) {
   const n = byId(id);
   if (!n) return;
-  const sibs = kids(n.parent);
+  const sibs = kids(n.win, n.parent);
   const i = sibs.findIndex(s => s.id === id);
   const j = i + dir;
   if (j < 0 || j >= sibs.length) return;
   const a = nodes.indexOf(sibs[i]), b = nodes.indexOf(sibs[j]);
   const tmp = nodes[a]; nodes[a] = nodes[b]; nodes[b] = tmp;
 }
+function moveWindow(id, dir) {
+  const i = windows.findIndex(w => w.id === id);
+  const j = i + dir;
+  if (i < 0 || j < 0 || j >= windows.length) return;
+  const tmp = windows[i]; windows[i] = windows[j]; windows[j] = tmp;
+}
+
+function logEvent(n) {
+  const note = n.onclick ? n.onclick : "(no note)";
+  logLines.unshift('ONCLICK "' + (n.text || "button") + '": ' + note);
+  logLines = logLines.slice(0, 8);
+  $("log").textContent = logLines.join("\n");
+  $("status").textContent = logLines[0];
+}
 
 function paintTree() {
   const box = $("tree");
   box.innerHTML = "";
-  const root = document.createElement("div");
-  root.className = "row" + (sel == null ? " on" : "");
-  root.textContent = "panel";
-  root.onclick = () => { sel = null; paint(); };
-  box.appendChild(root);
-  (function walk(parent, depth) {
-    for (const n of kids(parent)) {
-      const row = document.createElement("div");
-      row.className = "row" + (n.id === sel ? " on" : "");
-      row.style.paddingLeft = (8 + depth * 12) + "px";
-      row.textContent = n.type + (n.text ? "  " + n.text.slice(0, 18) : "");
-      row.onclick = () => { sel = n.id; paint(); };
-      box.appendChild(row);
-      walk(n.id, depth + 1);
-    }
-  })(null, 0);
+  windows.forEach(w => {
+    const row = document.createElement("div");
+    row.className = "row" + (sel == null && selWin === w.id ? " on" : "");
+    row.textContent = "window  " + (w.title || "");
+    row.onclick = () => { selWin = w.id; sel = null; paint(); };
+    box.appendChild(row);
+    (function walk(parent, depth) {
+      for (const n of kids(w.id, parent)) {
+        const r = document.createElement("div");
+        r.className = "row" + (n.id === sel ? " on" : "");
+        r.style.paddingLeft = (8 + depth * 12) + "px";
+        r.textContent = n.type + (n.text ? "  " + n.text.slice(0, 16) : "");
+        r.onclick = () => { sel = n.id; selWin = n.win; paint(); };
+        box.appendChild(r);
+        walk(n.id, depth + 1);
+      }
+    })(null, 1);
+  });
 }
 
-function field(label, el) {
-  const l = document.createElement("label");
-  l.textContent = label;
-  $("props").appendChild(l);
-  $("props").appendChild(el);
-  return el;
-}
-function num(v, fn) {
+function numInput(v, fn) {
   const i = document.createElement("input");
   i.type = "number"; i.value = v;
   i.oninput = () => fn(parseInt(i.value, 10) || 0);
@@ -276,9 +428,51 @@ function num(v, fn) {
 function paintProps() {
   const form = $("props");
   form.innerHTML = "";
+  const win = byWin(selWin);
   const n = byId(sel);
+  if (!n && win) {
+    const g = document.createElement("div");
+    g.className = "grid2";
+    form.appendChild(g);
+    function cell(label, el) {
+      const w = document.createElement("div");
+      const l = document.createElement("label");
+      l.textContent = label;
+      w.appendChild(l); w.appendChild(el); g.appendChild(w);
+    }
+    cell("x", numInput(win.x, v => { win.x = v; live(); }));
+    cell("y", numInput(win.y, v => { win.y = v; live(); }));
+    cell("w", numInput(win.w, v => { win.w = Math.max(1, v); live(); }));
+    cell("h", numInput(win.h, v => { win.h = Math.max(1, v); live(); }));
+    const title = document.createElement("input");
+    title.type = "text"; title.value = win.title;
+    title.oninput = () => { win.title = title.value; paintTree(); schedule(); };
+    const lab = document.createElement("label");
+    lab.textContent = "name";
+    form.appendChild(lab); form.appendChild(title);
+    ["bg", "border"].forEach(key => {
+      const i = document.createElement("input");
+      i.type = "text"; i.value = win[key];
+      i.oninput = () => { win[key] = hex(i.value); live(); };
+      const l = document.createElement("label");
+      l.textContent = key;
+      form.appendChild(l); form.appendChild(i);
+    });
+    const btns = document.createElement("div");
+    btns.className = "rowbtns";
+    function btn(name, fn) {
+      const b = document.createElement("button");
+      b.type = "button"; b.textContent = name; b.onclick = fn;
+      btns.appendChild(b);
+    }
+    btn("Up", () => { moveWindow(win.id, -1); paint(); schedule(); });
+    btn("Down", () => { moveWindow(win.id, 1); paint(); schedule(); });
+    btn("Delete", () => { removeWindow(win.id); paint(); schedule(); });
+    form.appendChild(btns);
+    return;
+  }
   if (!n) {
-    form.innerHTML = "<p>Select a widget, or add one. The picture is the 240×280 panel, drawn by the watch.</p>";
+    form.innerHTML = "<p>Add a window, then put widgets in it. Try clicks fires a button's note. It is not a firmware callback.</p>";
     return;
   }
   const g = document.createElement("div");
@@ -290,22 +484,32 @@ function paintProps() {
     l.textContent = label;
     w.appendChild(l); w.appendChild(el); g.appendChild(w);
   }
-  cell("x", num(n.x, v => { n.x = v; live(); }));
-  cell("y", num(n.y, v => { n.y = v; live(); }));
-  cell("w", num(n.w, v => { n.w = v; live(); }));
-  cell("h", num(n.h, v => { n.h = v; live(); }));
+  cell("x", numInput(n.x, v => { n.x = v; live(); }));
+  cell("y", numInput(n.y, v => { n.y = v; live(); }));
+  cell("w", numInput(n.w, v => { n.w = v; live(); }));
+  cell("h", numInput(n.h, v => { n.h = v; live(); }));
   if (n.type === "bar" || n.type === "arc" || n.type === "list") {
-    cell("value", num(n.v, v => { n.v = v; live(); }));
-    cell("max", num(n.m, v => { n.m = Math.max(1, v); live(); }));
+    cell("value", numInput(n.v, v => { n.v = v; live(); }));
+    cell("max", numInput(n.m, v => { n.m = Math.max(1, v); live(); }));
+  }
+  function full(label, el) {
+    const l = document.createElement("label");
+    l.textContent = label;
+    form.appendChild(l); form.appendChild(el);
   }
   if (wantsQuote(n)) {
-    const t = n.type === "text"
-      ? document.createElement("textarea")
-      : document.createElement("input");
+    const t = n.type === "text" ? document.createElement("textarea") : document.createElement("input");
     if (t.tagName === "INPUT") t.type = "text";
     t.value = n.text;
     t.oninput = () => { n.text = t.value; live(); };
-    field(n.type === "spark" ? "samples" : "text", t);
+    full(n.type === "spark" ? "samples" : "text", t);
+  }
+  if (n.type === "button") {
+    const t = document.createElement("input");
+    t.type = "text"; t.value = n.onclick;
+    t.placeholder = "note fired on click";
+    t.oninput = () => { n.onclick = t.value; };
+    full("onclick note", t);
   }
   const font = document.createElement("select");
   [["8", "6×8"], ["16", "8×16"]].forEach(([v, name]) => {
@@ -315,14 +519,13 @@ function paintProps() {
     font.appendChild(o);
   });
   font.onchange = () => { n.font = parseInt(font.value, 10); live(); };
-  field("font", font);
-
+  full("font", font);
   const parent = document.createElement("select");
   const opt0 = document.createElement("option");
-  opt0.value = ""; opt0.textContent = "panel";
+  opt0.value = ""; opt0.textContent = "window";
   parent.appendChild(opt0);
   nodes.forEach(p => {
-    if (p.id === n.id) return;
+    if (p.id === n.id || p.win !== n.win) return;
     if (p.type !== "box" && p.type !== "list") return;
     const o = document.createElement("option");
     o.value = String(p.id);
@@ -331,23 +534,20 @@ function paintProps() {
     parent.appendChild(o);
   });
   parent.onchange = () => {
-    const v = parent.value;
-    n.parent = v === "" ? null : parseInt(v, 10);
+    n.parent = parent.value === "" ? null : parseInt(parent.value, 10);
     live();
   };
-  field("parent", parent);
-
+  full("parent", parent);
   ["fg", "bg", "accent", "border"].forEach(key => {
     const i = document.createElement("input");
     i.type = "text"; i.value = n[key]; i.maxLength = 4;
     i.oninput = () => { n[key] = hex(i.value); live(); };
-    field(key + " (RGB565)", i);
+    full(key + " (RGB565)", i);
   });
   const focus = document.createElement("input");
   focus.type = "checkbox"; focus.checked = !!n.focus;
   focus.onchange = () => { n.focus = focus.checked; live(); };
-  field("focused", focus);
-
+  full("focused", focus);
   const btns = document.createElement("div");
   btns.className = "rowbtns";
   function btn(name, fn) {
@@ -363,48 +563,81 @@ function paintProps() {
 
 function paintOverlay() {
   const ov = $("overlay");
+  const s = scaleOf();
   ov.innerHTML = "";
+  windows.forEach(w => {
+    const d = document.createElement("div");
+    d.className = "hit win" + (sel == null && selWin === w.id ? " on" : "");
+    d.style.left = (w.x * s) + "px";
+    d.style.top = (w.y * s) + "px";
+    d.style.width = Math.max(4, w.w * s) + "px";
+    d.style.height = Math.max(4, w.h * s) + "px";
+    d.onpointerdown = (e) => startDrag(e, { kind: "win", id: w.id });
+    const h = document.createElement("div");
+    h.className = "handle";
+    h.onpointerdown = (e) => startDrag(e, { kind: "win", id: w.id }, "size");
+    d.appendChild(h);
+    ov.appendChild(d);
+  });
   nodes.forEach(n => {
     if (n.type === "label" && byId(n.parent) && byId(n.parent).type === "list") return;
     const a = absOf(n);
     const d = document.createElement("div");
     d.className = "hit" + (n.id === sel ? " on" : "");
-    d.style.left = (a.x * SCALE) + "px";
-    d.style.top = (a.y * SCALE) + "px";
-    d.style.width = Math.max(4, n.w * SCALE) + "px";
-    d.style.height = Math.max(4, n.h * SCALE) + "px";
-    d.onpointerdown = (e) => startDrag(e, n, "move");
+    d.style.left = (a.x * s) + "px";
+    d.style.top = (a.y * s) + "px";
+    d.style.width = Math.max(4, n.w * s) + "px";
+    d.style.height = Math.max(4, n.h * s) + "px";
+    d.onpointerdown = (e) => startDrag(e, { kind: "node", id: n.id });
     const h = document.createElement("div");
     h.className = "handle";
-    h.onpointerdown = (e) => startDrag(e, n, "size");
+    h.onpointerdown = (e) => startDrag(e, { kind: "node", id: n.id }, "size");
     d.appendChild(h);
     ov.appendChild(d);
   });
 }
 function paint() { paintTree(); paintProps(); paintOverlay(); }
 
-function startDrag(e, n, mode) {
+function startDrag(e, what, mode) {
   e.preventDefault();
   e.stopPropagation();
-  sel = n.id;
-  drag = { id: n.id, mode, sx: e.clientX, sy: e.clientY, x: n.x, y: n.y, w: n.w, h: n.h };
+  if (tryMode) {
+    if (what.kind === "node") {
+      const n = byId(what.id);
+      if (n && n.type === "button") logEvent(n);
+    }
+    return;
+  }
+  mode = mode || "move";
+  if (what.kind === "win") {
+    const w = byWin(what.id);
+    selWin = w.id; sel = null;
+    drag = { kind: "win", id: w.id, mode, sx: e.clientX, sy: e.clientY, x: w.x, y: w.y, w: w.w, h: w.h };
+  } else {
+    const n = byId(what.id);
+    sel = n.id; selWin = n.win;
+    drag = { kind: "node", id: n.id, mode, sx: e.clientX, sy: e.clientY, x: n.x, y: n.y, w: n.w, h: n.h };
+  }
   paint();
 }
 window.addEventListener("pointermove", (e) => {
-  if (!drag) return;
-  const n = byId(drag.id);
-  if (!n) return;
-  const dx = Math.round((e.clientX - drag.sx) / SCALE);
-  const dy = Math.round((e.clientY - drag.sy) / SCALE);
-  if (drag.mode === "move") { n.x = drag.x + dx; n.y = drag.y + dy; }
-  else { n.w = Math.max(4, drag.w + dx); n.h = Math.max(4, drag.h + dy); }
+  if (!drag || tryMode) return;
+  const s = scaleOf();
+  const dx = Math.round((e.clientX - drag.sx) / s);
+  const dy = Math.round((e.clientY - drag.sy) / s);
+  const obj = drag.kind === "win" ? byWin(drag.id) : byId(drag.id);
+  if (!obj) return;
+  if (drag.mode === "move") { obj.x = drag.x + dx; obj.y = drag.y + dy; }
+  else { obj.w = Math.max(4, drag.w + dx); obj.h = Math.max(4, drag.h + dy); }
   paintOverlay();
   schedule();
 });
 window.addEventListener("pointerup", () => { drag = null; });
 $("overlay").addEventListener("pointerdown", (e) => {
   if (e.target !== $("overlay")) return;
-  sel = null; paint();
+  if (tryMode) return;
+  sel = null;
+  paint();
 });
 window.addEventListener("keydown", (e) => {
   if (e.key === "Delete" && sel != null && e.target.tagName !== "INPUT" && e.target.tagName !== "TEXTAREA") {
@@ -426,7 +659,7 @@ async function render() {
       return;
     }
     const note = res.headers.get("X-Design-Note");
-    $("status").textContent = note || "";
+    if (note) $("status").textContent = note;
     const blob = await res.blob();
     const url = URL.createObjectURL(blob);
     const img = $("view");
@@ -450,11 +683,20 @@ $("file").onchange = () => {
   const f = $("file").files[0];
   if (!f) return;
   const r = new FileReader();
-  r.onload = () => { try { parseWdm(String(r.result)); paint(); schedule(); $("status").textContent = ""; }
-    catch (e) { $("status").textContent = String(e.message || e); } };
+  r.onload = () => {
+    try { parseWdm(String(r.result)); paint(); schedule(); $("status").textContent = ""; }
+    catch (e) { $("status").textContent = String(e.message || e); }
+  };
   r.readAsText(f);
 };
+$("addwin").onclick = () => addWindow();
 $("example").onclick = () => loadExample();
+$("mode").onclick = () => {
+  tryMode = !tryMode;
+  $("mode").classList.toggle("on", tryMode);
+  $("mode").textContent = tryMode ? "Editing off" : "Try clicks";
+  $("status").textContent = tryMode ? "click a button to fire its note" : "";
+};
 
 async function loadExample() {
   const res = await fetch("/examples/status.wdm");
