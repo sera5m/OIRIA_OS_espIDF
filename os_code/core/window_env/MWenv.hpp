@@ -352,7 +352,6 @@ private:
                         framebuffer clip to the pixels that need it.
          end_frame()    clears dirty after a frame that repainted it. */
     WenvComposeLayer begin_frame(bool force);
-    void paint();
     void end_frame();
     ui_widget_t* ensure_text_widget();
     /* Paints every pixel of its rect: opaque cover for the compositor.
@@ -364,6 +363,12 @@ private:
        framebuffer byte order. ESP_OK when the tile can be blitted. */
     esp_err_t prepare_bg_tile();
     esp_err_t rotate_bg_tile(int rot);
+
+protected:
+    /* Compositor task only. Toolbar overrides this to add its icons. */
+    virtual void paint();
+
+private:
 
     struct FrameGeom {
         int x = 0, y = 0, w = 0, h = 0;   /* physical rect, clamped like screen_rect() */
@@ -473,7 +478,8 @@ public:
     explicit Toolbar(const WindowCfg& cfg);
     void set_text(const char* text);
     void set_items(toolbar_items_t items);
-    void DrawToolBar();   // draws via the widget tree
+    void paint() override;
+    void DrawToolBar();   // status icons, after Window::paint
 private:
     toolbarconfig cfg_;
     ui_widget_t*  title_ = nullptr;
@@ -610,8 +616,11 @@ public:
     void invalidate_vis_cache();
     std::shared_ptr<Window> window_at(int sx, int sy);
 
-    /* Hit test across open windows. Returns the widget under x,y and the window it lives in. */
-    ui_widget_t* hit_element(int sx, int sy, std::shared_ptr<Window>* out_win);
+    /* Hit test. Returns the widget id under x,y (0 = none) and the window.
+       The id is used later under the lock; the widget pointer is not. */
+    uint16_t hit_element(int sx, int sy, std::shared_ptr<Window>* out_win);
+    /* Sets focused on that widget. No-op if the id is gone. Holds the lock. */
+    void focus_widget(const std::shared_ptr<Window>& win, uint16_t id);
     /* Bring a window to the front. Higher layer draws later. */
     void raise_to_front(std::shared_ptr<Window> win);
     void SetToolbarText(const char* text);

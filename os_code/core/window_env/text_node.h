@@ -31,8 +31,8 @@ esp_err_t text_node_set_slot(text_node_t* n, uint8_t id, const char* utf8, size_
 
 /* Bound slot. ptr must be 4-byte aligned and live as long as the node.
    type is FB_SLOT_U32 / I32 / F32. period_ms 0 polls every call.
-   A period that is a multiple of 1000 lines up to that clock boundary.
-   TODO: unfuck this — phase those to the RTC second, not the caller's clock. */
+   A period that is a multiple of 1000 lines up to the wall-clock second
+   (gettimeofday), not to whenever the node was created. */
 esp_err_t text_node_bind(text_node_t* n, uint8_t id, const void* ptr, int type,
                          const char* fmt, uint32_t period_ms);
 
@@ -41,6 +41,9 @@ esp_err_t text_node_bind_get(text_node_t* n, uint8_t id, text_slot_get_fn fn, vo
 
 /* Drops the bind. The slot value stays at whatever was last drawn. */
 void text_node_unbind(text_node_t* n, uint8_t id);
+
+/* 0 word, 1 char, 2 none. Same values as fb_oml_doc_t.wrap. Default is word. */
+void text_node_set_wrap(text_node_t* n, uint8_t wrap);
 
 /* Last bytes of a slot, or NULL if that id is not in the block. */
 const char* text_node_slot_text(const text_node_t* n, uint8_t id);

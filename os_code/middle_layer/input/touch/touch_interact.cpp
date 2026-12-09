@@ -10,7 +10,8 @@ static int16_t px = -32, py = -32;
 static int visible = 0;
 static uint32_t last_ms = 0;
 
-static ui_widget_t* first = nullptr;
+static std::shared_ptr<Window> first_win;
+static uint16_t first_id = 0;
 static uint32_t first_ms = 0;
 
 static uint32_t now_ms(void)
@@ -21,7 +22,10 @@ static uint32_t now_ms(void)
 void touch_interact_init(void)
 {
     px = -32; py = -32; visible = 0;
-    first = nullptr; first_ms = 0; last_ms = 0;
+    first_win.reset();
+    first_id = 0;
+    first_ms = 0;
+    last_ms = 0;
 }
 
 void touch_interact_point(int16_t x, int16_t y, int down)
@@ -33,7 +37,7 @@ void touch_interact_point(int16_t x, int16_t y, int down)
     px = x; py = y;
 
     std::shared_ptr<Window> win;
-    ui_widget_t* el = WindowManager::getInstance().hit_element(x, y, &win);
+    uint16_t id = WindowManager::getInstance().hit_element(x, y, &win);
 
     /* Zone on the window's canvas maps to a key, mouse delta, or macro. */
     if (win && win->GetCanvas()) {
@@ -62,7 +66,8 @@ void touch_interact_point(int16_t x, int16_t y, int down)
                    the target focus. Raw XY is discarded. */
                 if (appManager::instance().is_using_onscreen_hid()) {
                     appManager::instance().route_input_to_focused(ev);
-                    first = el;
+                    first_win = win;
+                    first_id = id;
                     first_ms = t;
                     return;
                 }
@@ -72,19 +77,21 @@ void touch_interact_point(int16_t x, int16_t y, int down)
 
     /* Raw pointer path. Suppressed while an on-screen HID is active. */
     if (appManager::instance().is_using_onscreen_hid()) {
-        first = el;
+        first_win = win;
+        first_id = id;
         first_ms = t;
         return;
     }
 
     /* double tap on the same element */
-    if (first && (t - first_ms) <= 500 && el && el == first) {
+    if (first_win && first_id && (t - first_ms) <= 500 && id && id == first_id && win == first_win) {
         if (win && win->window_highlighted) {
-            el->focused = true;          /* select on the focused panel */
+            WindowManager::getInstance().focus_widget(win, id);
         } else if (win) {
             WindowManager::getInstance().raise_to_front(win);
         }
-        first = nullptr;
+        first_win.reset();
+        first_id = 0;
         return;
     }
 
@@ -92,7 +99,8 @@ void touch_interact_point(int16_t x, int16_t y, int down)
     if (win && !win->window_highlighted) {
         WindowManager::getInstance().raise_to_front(win);
     }
-    first = el;
+    first_win = win;
+    first_id = id;
     first_ms = t;
 }
 
@@ -114,8 +122,9 @@ void touch_interact_gesture(int gesture, int16_t x, int16_t y)
         case CST816_GESTURE_DOUBLE: {
             px = x; py = y;
             std::shared_ptr<Window> win;
-            ui_widget_t* el = WindowManager::getInstance().hit_element(x, y, &win);
-            if (win && win->window_highlighted && el) el->focused = true;
+            uint16_t id = WindowManager::getInstance().hit_element(x, y, &win);
+            if (win && win->window_highlighted && id)
+                WindowManager::getInstance().focus_widget(win, id);
             else if (win) WindowManager::getInstance().raise_to_front(win);
             break;
         }
@@ -139,7 +148,10 @@ void touch_interact_pointer(int16_t* x, int16_t* y, int* vis)
 {
     uint32_t t = now_ms();
     if (visible && last_ms && (t - last_ms) > 8000) visible = 0;
-    if (first && (t - first_ms) > 500) first = nullptr;
+    if (first_id && (t - first_ms) > 500) {
+        first_win.reset();
+        first_id = 0;
+    }
     if (x) *x = px;
     if (y) *y = py;
     if (vis) *vis = visible;

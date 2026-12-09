@@ -92,6 +92,8 @@ int  ui_w_list_get(const ui_widget_t* list);
 // Free the tree. Safe on null.
 /* Hit test. Walks the tree, returns the deepest widget under screen x,y or null. */
 ui_widget_t* ui_w_hit(ui_widget_t* root, int sx, int sy);
+/* The widget with this id, or null. Id 0 is never assigned. */
+ui_widget_t* ui_w_find(ui_widget_t* root, uint16_t id);
 
 void ui_w_free(ui_widget_t* w);
 

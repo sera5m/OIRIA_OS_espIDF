@@ -9,6 +9,9 @@ static ui_widget_t* alloc_w(ui_wtype_t type)
 {
     ui_widget_t* w = (ui_widget_t*)calloc(1, sizeof(ui_widget_t));
     if (!w) return nullptr;
+    static uint16_t next_id = 1;
+    w->id      = next_id++;
+    if (next_id == 0) next_id = 1;
     w->type    = type;
     w->style   = ui_style_dark();
     w->font    = UI_FONT_8;
@@ -288,6 +291,23 @@ static ui_widget_t* hit_rec(ui_widget_t* w, int sx, int sy, int ox, int oy)
 ui_widget_t* ui_w_hit(ui_widget_t* root, int sx, int sy)
 {
     return hit_rec(root, sx, sy, 0, 0);
+}
+
+static ui_widget_t* find_rec(ui_widget_t* w, uint16_t id)
+{
+    if (!w) return nullptr;
+    if (w->id == id) return w;
+    for (ui_widget_t* c = w->first_child; c; c = c->next) {
+        ui_widget_t* h = find_rec(c, id);
+        if (h) return h;
+    }
+    return nullptr;
+}
+
+ui_widget_t* ui_w_find(ui_widget_t* root, uint16_t id)
+{
+    if (!id) return nullptr;
+    return find_rec(root, id);
 }
 
 ui_widget_t* ui_w_text(ui_widget_t* parent, int w, int h)

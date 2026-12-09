@@ -190,9 +190,6 @@ Window::Window(const WindowCfg& cfg, const std::string& initialContent)
     // Make sure name is null-terminated
     Currentcfg.name[sizeof(Currentcfg.name) - 1] = '\0';
 
-
-	bool enable_refresh_override=0;
-		
     // Sync sizing & colors
     wi_sizing.Xpos     = Currentcfg.Posx;
     wi_sizing.Ypos     = Currentcfg.Posy;
@@ -246,6 +243,13 @@ void Window::set_position(uint16_t x, uint16_t y, bool interpolate) {
     
     dirty = true;
     content_damage_set_ = false;   /* a move repaints the whole window */
+    /* A halted window keeps the pixels of its old rect. Moving it without
+       drawing again would freeze the new rect over whatever was already there. */
+    if (drawing_halted.load(std::memory_order_acquire)) {
+        drawing_halted.store(false, std::memory_order_release);
+        content_damage_set_ = false;
+        ESP_LOGW(TAG, "Window '%s' moved while halted; drawing again", Currentcfg.name);
+    }
     ESP_LOGI(TAG, "Window moved to (%d, %d)", x, y);
     //gotta clear the screen now, it's ass and leaves shit left on the screen all fucking over
     // Only the exposed part (old rect minus new rect) gets the background
@@ -297,6 +301,11 @@ void Window::set_size(uint16_t width, uint16_t height) {
     
     calculateLogicalDimensions();
     dirty = true;
+    if (drawing_halted.load(std::memory_order_acquire)) {
+        drawing_halted.store(false, std::memory_order_release);
+        content_damage_set_ = false;
+        ESP_LOGW(TAG, "Window '%s' resized while halted; drawing again", Currentcfg.name);
+    }
     // A shrink exposes background; a grow exposes nothing (old minus new is empty).
     if (is_shown()) wm.invalidate_exposed(old_rect, screen_rect());
     ESP_LOGI(TAG, "Window resized to %dx%d", width, height);
@@ -1402,121 +1411,13 @@ void WindowManager::SetToolbarText(const char* text) {
 
 
 void WindowManager::DrawToolBar() {
-    /* TODO: unfuck this — toolbar stays on plain text, not a text block. */
+    /* The toolbar is a window. This only marks it dirty; paint() draws it.
+       The old bar (fb_rect + bitmap icons, unreachable after the return)
+       fought that path and is gone. */
     Lock guard(*this);
     if (!m_toolbarConfig.showToolbar || !toolbar_win_) return;
     toolbar_win_->dirty = true;
-    return;
-    if (!m_toolbarConfig.showToolbar) return;
-    
-    static uint16_t last_color = 0xFFFF;
-    static bool last_visibility = false;
-    static uint8_t last_rotation = 0xFF;
-    
-    // Only redraw if something changed
-    if (!tb_dirty && 
-        last_color == m_toolbarConfig.color && 
-        last_visibility == m_toolbarConfig.showToolbar &&
-        last_rotation == m_toolbarConfig.tb_rot) {
-        return;  // Skip redraw if nothing changed
-    }
-    
-    last_color = m_toolbarConfig.color;
-    last_visibility = m_toolbarConfig.showToolbar;
-    last_rotation = m_toolbarConfig.tb_rot;
-    
-    int bar_width = v_env.clamped_screen_dim_w;
-    int bar_height = v_env.clamped_screen_dim_h;
-    int bar_x = 0;
-    int bar_y = 0;
-    int bar_thickness = 28;
-    
-    switch(m_toolbarConfig.tb_rot) {
-        case 0:  // top
-            bar_x = 0;
-            bar_y = 0;
-            bar_width = v_env.clamped_screen_dim_w;
-            bar_height = bar_thickness;
-            break;
-        case 1:  // left
-            bar_x = 0;
-            bar_y = 0;
-            bar_width = bar_thickness;
-            bar_height = v_env.clamped_screen_dim_h;
-            break;
-        case 2:  // bottom
-            bar_x = 0;
-            bar_y = v_env.clamped_screen_dim_h - bar_thickness;
-            bar_width = v_env.clamped_screen_dim_w;
-            bar_height = bar_thickness;
-            break;
-        case 3:  // right
-            bar_x = v_env.clamped_screen_dim_w - bar_thickness;
-            bar_y = 0;
-            bar_width = bar_thickness;
-            bar_height = v_env.clamped_screen_dim_h;
-            break;
-        default:
-            return;
-    }
-    
-    // Bounds check
-    if (bar_x < 0) bar_x = 0;
-    if (bar_y < 0) bar_y = 0;
-    if (bar_x + bar_width > v_env.clamped_screen_dim_w) 
-        bar_width = v_env.clamped_screen_dim_w - bar_x;
-    if (bar_y + bar_height > v_env.clamped_screen_dim_h) 
-        bar_height = v_env.clamped_screen_dim_h - bar_y;
-    
-   
-    fb_rect(1,2,bar_x, bar_y, bar_width, bar_height, m_toolbarConfig.color,0xFFFF);
-    
-    // Draw time/date text (top/bottom only)
-    if ((m_toolbarConfig.tb_rot == 0 || m_toolbarConfig.tb_rot == 2) && !toolbar_text.empty()) {
-        int text_x = bar_x + (bar_width / 2) - (strlen(toolbar_text.c_str()) * 3);
-        int text_y = bar_y + 6;
-        
-        // ✅ OPTIMIZATION 2: Clip text if too long
-        if (text_x < bar_x) text_x = bar_x + 2;
-        if (text_x + strlen(toolbar_text.c_str()) * 6 > bar_x + bar_width) {
-            // Text too long, truncate or skip
-            static char truncated[32];
-            strncpy(truncated, toolbar_text.c_str(), sizeof(truncated) - 4);
-            strcat(truncated, "...");
-            fb_text_style_t st = fb_text_style(ui_font(UI_FONT_8), 0xFFFF);
-            st.draw_bg = true;
-            fb_draw_text(text_x, text_y, truncated, &st);
-        } else {
-            fb_text_style_t st = fb_text_style(ui_font(UI_FONT_8), 0xFFFF);
-            st.draw_bg = true;
-            fb_draw_text(text_x, text_y, toolbar_text.c_str(), &st);
-        }
-    }
-    
-    // Draw icons
-    int icon_x = bar_x + 4;
-    int icon_y = bar_y + 4;
-    
-    for (int i = 0; i < 16; i++) {
-        if (m_toolbarConfig.ref_iconptrs[i] && (m_toolbarConfig.icons_shown & (1 << i))) {
-            if (m_toolbarConfig.tb_rot == 0 || m_toolbarConfig.tb_rot == 2) {
-                if (icon_x + 16 <= bar_x + bar_width - 4) {
-                    fb_draw_bitmap(icon_x, icon_y, 16, 16, m_toolbarConfig.ref_iconptrs[i]->data);
-                    icon_x += 20;
-                }
-            } else {
-                if (icon_y + 16 <= bar_y + bar_height - 4) {
-                    fb_draw_bitmap(icon_x, icon_y, 16, 16, m_toolbarConfig.ref_iconptrs[i]->data);
-                    icon_y += 20;
-                }
-            }
-        }
-    }
-    
-    tb_dirty = false;
 }
-
-
 
 void WindowManager::RepositionAllWindows() {
     Lock guard(*this);
@@ -2371,9 +2272,7 @@ void Toolbar::set_items(toolbar_items_t items)
 
 void Toolbar::DrawToolBar()
 {
-    /* TODO: unfuck this — toolbar stays on plain text, not a text block. */
-    if (root) ui_w_draw(root, wi_sizing.Xpos, wi_sizing.Ypos);
-    /* Registered status icons, 16x16, left to right. */
+    /* Status icons. Window::paint already drew the widget tree. */
     int x = wi_sizing.Xpos + 2;
     int y = wi_sizing.Ypos + 4;
     for (int i = 0; i < 16; ++i) {
@@ -2386,17 +2285,32 @@ void Toolbar::DrawToolBar()
     }
 }
 
-ui_widget_t* WindowManager::hit_element(int sx, int sy, std::shared_ptr<Window>* out_win)
+void Toolbar::paint()
+{
+    Window::paint();
+    DrawToolBar();
+}
+
+uint16_t WindowManager::hit_element(int sx, int sy, std::shared_ptr<Window>* out_win)
 {
     Lock guard(*this);
     if (out_win) *out_win = nullptr;
     auto win = window_at(sx, sy);
-    if (!win) return nullptr;          /* background */
+    if (!win) return 0;          /* background */
     if (out_win) *out_win = win;
-    if (!win->root) return nullptr;
+    if (!win->root) return 0;
     int ox = 0, oy = 0, ww = 0, wh = 0;
     win->get_physical_bounds(ox, oy, ww, wh);
-    return ui_w_hit(win->root, sx - ox, sy - oy);
+    ui_widget_t* el = ui_w_hit(win->root, sx - ox, sy - oy);
+    return el ? el->id : 0;
+}
+
+void WindowManager::focus_widget(const std::shared_ptr<Window>& win, uint16_t id)
+{
+    Lock guard(*this);
+    if (!win || !id || !win->root) return;
+    ui_widget_t* el = ui_w_find(win->root, id);
+    if (el) el->focused = true;
 }
 
 void WindowManager::raise_to_front(std::shared_ptr<Window> win)
@@ -2510,12 +2424,13 @@ esp_err_t Window::SetOml(const char* src, size_t len)
 
     fb_oml_para_t paras[FB_OML_MAX_PARAS];
     fb_oml_slot_t slots[FB_BLOCK_MAX_SLOTS];
+    fb_oml_doc_t doc{};
     int np = 0, ns = 0, el = 0, ec = 0;
     size_t out_len = 0;
     esp_err_t e = fb_oml_parse(src, len, nullptr, buf, FB_BLOCK_MAX_BYTES, &out_len,
                                paras, FB_OML_MAX_PARAS, &np,
                                slots, FB_BLOCK_MAX_SLOTS, &ns,
-                               nullptr, &el, &ec);
+                               &doc, &el, &ec);
     if (e != ESP_OK) {
         ESP_LOGE(TAG, "oml: %s at %d:%d", esp_err_to_name(e), el, ec);
         free(buf);
@@ -2537,6 +2452,7 @@ esp_err_t Window::SetOml(const char* src, size_t len)
         size_t n = np == 1 ? paras[0].len : out_len;
         e = text_node_set_blob(text->node, b, n);
         text->align = np == 1 ? paras[0].align : 0;
+        text_node_set_wrap(text->node, doc.wrap);
     } else {
         text_node_free(text->node);
         text->node = text_node_create();
@@ -2548,8 +2464,17 @@ esp_err_t Window::SetOml(const char* src, size_t len)
             ui_widget_t* para = ui_w_paragraph(text, paras[i].align);
             if (!para || !para->node) { e = ESP_ERR_NO_MEM; break; }
             para->style = style;
-            para->h = (int16_t)(block_lines(buf + paras[i].off, paras[i].len) * line_h);
             e = text_node_set_blob(para->node, buf + paras[i].off, paras[i].len);
+            text_node_set_wrap(para->node, doc.wrap);
+            int lines = block_lines(buf + paras[i].off, paras[i].len);
+            if (doc.wrap != 2 && text->w > 6) {
+                int cpl = text->w / 6;
+                if (cpl < 1) cpl = 1;
+                int guess = (int)(paras[i].len / (size_t)cpl) + 1;
+                if (guess > lines) lines = guess;
+                if (lines > 64) lines = 64;
+            }
+            para->h = (int16_t)(lines * line_h);
         }
         ui_w_layout_paragraphs(text);
     }

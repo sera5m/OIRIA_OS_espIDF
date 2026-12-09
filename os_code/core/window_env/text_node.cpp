@@ -10,6 +10,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <stdint.h>
+#include <sys/time.h>
 
 struct text_node {
     uint8_t* blob;
@@ -34,6 +35,17 @@ struct text_node {
     } bind[FB_BLOCK_MAX_SLOTS];
     int scroll_line;
     int page_px;
+    uint8_t wrap;             /* 0 word, 1 char, 2 none */
+    uint32_t gen;
+    int resume_ok;
+    int resume_scroll;
+    int resume_box;
+    uint32_t resume_gen;
+    fb_block_cursor_t resume_cur;
+    int resume_sp;
+    uint16_t resume_color[FB_BLOCK_MAX_STYLE_DEPTH + 1];
+    uint8_t  resume_size[FB_BLOCK_MAX_STYLE_DEPTH + 1];
+    uint8_t  resume_decor[FB_BLOCK_MAX_STYLE_DEPTH + 1];
 };
 
 text_node_t* text_node_create(void)
@@ -75,6 +87,9 @@ esp_err_t text_node_set_blob(text_node_t* n, const uint8_t* blob, size_t len)
     n->blob = copy;
     n->blob_len = len;
     n->info = info;
+    n->gen++;
+    n->resume_ok = 0;
+    n->wrap = 0;
     clear_slots(n);
     for (uint8_t i = 0; i < info.slot_count; ++i) {
         uint8_t id = info.slots[i].id;
@@ -111,6 +126,8 @@ esp_err_t text_node_set_slot(text_node_t* n, uint8_t id, const char* utf8, size_
     flatten_newlines(n->slot[id], n->slot_flags[id] & FB_SLOT_F_MULTILINE);
     n->slot_len[id] = (uint8_t)strlen(n->slot[id]);
     if (n->bind[id].used) n->bind[id].hold = 1;
+    n->gen++;
+    n->resume_ok = 0;
     return rc;
 }
 
@@ -164,9 +181,19 @@ const char* text_node_slot_text(const text_node_t* n, uint8_t id)
 static uint32_t align_next(uint32_t now, uint32_t period)
 {
     if (period == 0) return now;
-    if (period % 1000u == 0)
+    if (period % 1000u != 0) return now + period;
+    /* Wall-clock second, not the caller's millisecond phase. The wait is
+       applied to `now`, which is the frame clock. */
+    struct timeval tv;
+    if (gettimeofday(&tv, nullptr) != 0)
         return now - (now % period) + period;
-    return now + period;
+    uint32_t span = period / 1000u;
+    if (span == 0) span = 1;
+    uint32_t into = (uint32_t)((tv.tv_sec % span) * 1000u + tv.tv_usec / 1000);
+    if (into >= period) into = 0;
+    uint32_t wait = period - into;
+    if (wait == 0) wait = period;
+    return now + wait;
 }
 
 void text_node_poll(text_node_t* n, uint32_t now_ms, int* changed)
@@ -214,8 +241,20 @@ void text_node_poll(text_node_t* n, uint32_t now_ms, int* changed)
         if (strcmp(tmp, n->slot[id]) == 0) continue;
         memcpy(n->slot[id], tmp, strlen(tmp) + 1);
         n->slot_len[id] = (uint8_t)strlen(n->slot[id]);
+        n->gen++;
+        n->resume_ok = 0;
         if (changed) *changed = 1;
     }
+}
+
+void text_node_set_wrap(text_node_t* n, uint8_t wrap)
+{
+    if (!n) return;
+    if (wrap > 2) wrap = 0;
+    if (n->wrap == wrap) return;
+    n->wrap = wrap;
+    n->gen++;
+    n->resume_ok = 0;
 }
 
 void text_node_set_scroll(text_node_t* n, int line)
@@ -320,6 +359,43 @@ void text_node_draw(text_node_t* n, int x, int y, int box_w, int box_h,
     const int vis = (box_h > 0) ? (box_h / line_h) + 1 : 64;
     const int max_line = n->scroll_line + vis;
 
+    /* A resumed page starts at a segment boundary. A line that begins in the
+       middle of a text segment (a wrap) has no cursor and is walked from the
+       start of the block. */
+    if (n->resume_ok && n->resume_scroll == n->scroll_line && n->resume_box == box_w
+        && n->resume_gen == n->gen && n->scroll_line > 0) {
+        cur = n->resume_cur;
+        sp = n->resume_sp;
+        if (sp < 0) sp = 0;
+        if (sp > FB_BLOCK_MAX_STYLE_DEPTH) sp = FB_BLOCK_MAX_STYLE_DEPTH;
+        for (int i = 0; i <= sp; ++i) {
+            stack[i].color = n->resume_color[i];
+            stack[i].size = n->resume_size[i] ? n->resume_size[i] : 1;
+            stack[i].decor = n->resume_decor[i];
+        }
+        line = n->scroll_line;
+    }
+
+    bool in_segment = false;
+    auto save_resume = [&]() {
+        if (in_segment) {
+            if (line >= n->scroll_line) n->resume_ok = 0;
+            return;
+        }
+        if (line != n->scroll_line || runs[0].n || nr) return;
+        n->resume_ok = 1;
+        n->resume_scroll = line;
+        n->resume_box = box_w;
+        n->resume_gen = n->gen;
+        n->resume_cur = cur;
+        n->resume_sp = sp;
+        for (int i = 0; i <= sp; ++i) {
+            n->resume_color[i] = stack[i].color;
+            n->resume_size[i] = stack[i].size;
+            n->resume_decor[i] = stack[i].decor;
+        }
+    };
+
     auto emit_line = [&]() {
         if (line >= n->scroll_line && drawn_y < y + (box_h > 0 ? box_h : 10000)) {
             draw_line(x, drawn_y, box_w, align, font, runs, nr + (runs[nr].n ? 1 : 0));
@@ -328,10 +404,94 @@ void text_node_draw(text_node_t* n, int x, int y, int box_w, int box_h,
         memset(runs, 0, sizeof runs);
         nr = 0;
         line++;
+        save_resume();
+    };
+
+    auto line_px = [&]() {
+        int total = 0;
+        int nrun = nr + (runs[nr].n ? 1 : 0);
+        for (int i = 0; i < nrun; ++i) {
+            if (!runs[i].n) continue;
+            int sz = runs[i].size ? runs[i].size : 1;
+            total += fb_text_width(font, 0, runs[i].s, runs[i].n) * sz;
+        }
+        return total;
+    };
+    auto cp_len = [](const char* p, size_t left) -> size_t {
+        if (!left) return 0;
+        unsigned char c = (unsigned char)p[0];
+        if ((c & 0xE0) == 0xC0 && left >= 2) return 2;
+        if ((c & 0xF0) == 0xE0 && left >= 3) return 3;
+        if ((c & 0xF8) == 0xF0 && left >= 4) return 4;
+        return 1;
+    };
+    auto add_text = [&](const Style& st, const char* s, size_t nlen) {
+        if (!s || !nlen) return;
+        if (n->wrap >= 2) {
+            flush_piece(runs, &nr, st, s, nlen);
+            return;
+        }
+        int sz = st.size ? st.size : 1;
+        size_t i = 0;
+        while (i < nlen) {
+            if (s[i] == ' ' && n->wrap == 0) {
+                int have = line_px();
+                int add = fb_text_width(font, 0, " ", 1) * sz;
+                if (have > 0 && have + add > box_w) {
+                    emit_line();
+                    i++;
+                    continue;
+                }
+                flush_piece(runs, &nr, st, s + i, 1);
+                i++;
+                continue;
+            }
+            if (n->wrap == 1) {
+                size_t cl = cp_len(s + i, nlen - i);
+                if (!cl) break;
+                int have = line_px();
+                int add = fb_text_width(font, 0, s + i, cl) * sz;
+                if (have > 0 && have + add > box_w) emit_line();
+                flush_piece(runs, &nr, st, s + i, cl);
+                i += cl;
+                continue;
+            }
+            size_t j = i;
+            while (j < nlen && s[j] != ' ') {
+                size_t cl = cp_len(s + j, nlen - j);
+                if (!cl) break;
+                j += cl;
+            }
+            if (j == i) break;
+            int have = line_px();
+            int add = fb_text_width(font, 0, s + i, j - i) * sz;
+            if (have > 0 && have + add > box_w) {
+                emit_line();
+                have = 0;
+            }
+            if (have == 0 && add > box_w) {
+                size_t k = i;
+                while (k < j) {
+                    size_t cl = cp_len(s + k, j - k);
+                    if (!cl) break;
+                    int h2 = line_px();
+                    int a2 = fb_text_width(font, 0, s + k, cl) * sz;
+                    if (h2 > 0 && h2 + a2 > box_w) emit_line();
+                    flush_piece(runs, &nr, st, s + k, cl);
+                    k += cl;
+                }
+            } else {
+                flush_piece(runs, &nr, st, s + i, j - i);
+            }
+            i = j;
+        }
     };
 
     fb_block_seg_t seg;
     while (line <= max_line) {
+        in_segment = false;
+        save_resume();
+        in_segment = true;
         esp_err_t e = fb_block_next(&cur, &seg);
         if (e == ESP_ERR_NOT_FOUND) break;
         if (e != ESP_OK) break;
@@ -342,7 +502,7 @@ void text_node_draw(text_node_t* n, int x, int y, int box_w, int box_h,
             while (left) {
                 const void* nl = memchr(s, '\n', left);
                 size_t chunk = nl ? (size_t)((const char*)nl - s) : left;
-                flush_piece(runs, &nr, st, s, chunk);
+                add_text(st, s, chunk);
                 if (!nl) break;
                 emit_line();
                 s += chunk + 1;
@@ -378,15 +538,16 @@ void text_node_draw(text_node_t* n, int x, int y, int box_w, int box_h,
         case FB_OP_SLOT: {
             uint8_t id = (uint8_t)seg.args[0];
             if (id < FB_BLOCK_MAX_SLOTS && n->slot[id])
-                flush_piece(runs, &nr, st, n->slot[id], n->slot_len[id]);
+                add_text(st, n->slot[id], n->slot_len[id]);
             break;
         }
         case FB_OP_ICON:
-            flush_piece(runs, &nr, st, "?", 1);
+            add_text(st, "?", 1);
             break;
         default:
             break;
         }
+        in_segment = false;
     }
     if (runs[0].n || (nr > 0 && runs[nr].n))
         emit_line();
