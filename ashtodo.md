@@ -79,7 +79,7 @@ CONFIG_SPI_MASTER_IN_IRAM=y
 ## Design and planning
 
 - [ ] Make a Signalis-like UI moodboard to inform design patterns for the visual surface.
-- [ ] Establish a master list with Grok of the improvements still needed to finish the project.
+- [x] **Master list.** `MASTER_TODO.md`. The open hole recorded there is event listen: a function on a wake, then sleep. `wake_subscribe` only resumes an app.
 - [ ] **Expansion port spec (flagship feature).** Write `expansion_port_spec.md` before the board spin locks pins, and share it with the phone designer so both devices match. Cover: pinout (current J8: 3V3, GND, SDA, SCL, GPIO5, GPIO6; consider 8 pins with `INT` and `DET`), 3.3 V logic, 3V3 current budget, backfeed protection, GND mating first; port on its own I2C bus (`i2c_2`); dumb I2C sensors identified by read-only scan + chip ID register, never magic-byte writes; smart accessories identify over a UART hello + header (magic, version, vendor/product ID, capabilities, CRC); alternate modes (e.g. SPI) only when the accessory owns the whole port, with timeout/`DET` fallback to UART.
 
 ## Next board spin
