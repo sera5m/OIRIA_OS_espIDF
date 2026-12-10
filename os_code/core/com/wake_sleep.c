@@ -1,7 +1,4 @@
 #include "wake_sub.h"
-#include "os_code/yapSys/yap_backend.h"
-#include "hardware/wiring/wiring.h"
-#include "driver/gpio.h"
 #include "esp_sleep.h"
 #include "esp_log.h"
 
@@ -14,10 +11,9 @@ void wake_sleep_if_idle(void)
 #ifdef CONFIG_ULP_COPROC_ENABLED
     esp_sleep_enable_ulp_wakeup();
 #endif
-    if (yap_tx_armed()) {
-        gpio_wakeup_enable(LORA_DIO1, GPIO_INTR_HIGH_LEVEL);
-        esp_sleep_enable_gpio_wakeup();
-    }
+    /* LORA_DIO1 in wiring.h is GPIO 13, which is the panel. The radio
+       shares the microSD SPI and its own DIO pin is not named yet.
+       Do not arm a wake on the LCD pin. */
     ESP_LOGI(TAG, "light sleep");
     esp_light_sleep_start();
 }

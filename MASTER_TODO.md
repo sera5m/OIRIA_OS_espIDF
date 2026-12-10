@@ -32,11 +32,14 @@ These wake the chip, but they mean "stay up," which is already `wake_subscribe`.
 - HTTP yap. That is a send while already awake. It is not a sleep event.
 - CC1101. No driver. A listen on `COMM_SUBG` would fire into `ESP_ERR_NOT_SUPPORTED`.
 
-## Still blocking a real boot
+## Decided
+
+- Idle is the menu, with no touch and no encoder, for 5 minutes, and nobody called `wake_request_stay`. Then `wake_service_return`. Not 30 seconds. Not "only when an app asks."
+- LoRa shares the microSD SPI (SPI2: MOSI 15, MISO 16, SCK 17). It is not on the LCD pins. `LORA_CS`, `LORA_RST`, `LORA_BUSY`, and `LORA_DIO1` in `wiring.h` are currently GPIO 10–13, which are the panel. Do not arm `DIO1` on GPIO 13. The radio's own CS, RST, BUSY, and DIO1 are still unnamed.
 
 Not event work. Still open, in this order.
 
-- [ ] Idle policy is the sleep half of the list above. No timeout, no measured current.
+- [ ] Idle policy: the rule is decided (menu, 5 minutes, no touch, no encoder, no stay request). The call to `wake_service_return` is not wired to the menu yet. Current is not measured.
 - [ ] Loader: scan `/sdcard/apps/<name>/`, read `app.json`, call `app_load_orp`. A bad file unloads and returns to the menu.
 - [ ] One door. `on_syscall` is never called. The VM has its own opcodes. A GPIO write that skips `claim_gpio` still works.
 - [ ] ST7789 probe is a stub that returns not-found on a critical row, so a probe pass can enter rescue. First hardware run has not happened.
