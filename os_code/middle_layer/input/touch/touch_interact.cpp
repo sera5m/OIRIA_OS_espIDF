@@ -1,4 +1,4 @@
-#include "touch_interact.h"
+#include "os_code/core/com/idle.h"
 #include "hardware/drivers/touch/cst816.h"
 #include "esp_timer.h"
 #include "os_code/core/window_env/MWenv.hpp"
@@ -30,6 +30,7 @@ void touch_interact_init(void)
 
 void touch_interact_point(int16_t x, int16_t y, int down)
 {
+    idle_note();
     if (!down) return;
     uint32_t t = now_ms();
     last_ms = t;

@@ -121,6 +121,7 @@ public:
     virtual void on_wake(int reason) { (void)reason; }
 
     bool is_paused() const { return paused_.load(); }
+    const char* get_app_name() const { return cfg_.name; }
 
     std::shared_ptr<DataPool> establish_pool(size_t bytes, e_type_storage stype);
     std::unique_ptr<PoolRing> establish_ring(size_t bytes, e_type_storage stype);

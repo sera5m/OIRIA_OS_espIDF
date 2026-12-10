@@ -15,6 +15,7 @@
 #include "os_code/core/rShell/streams/rshell_pump.hpp"
 #include "esp_log.h"
 #include "esp_timer.h"
+#include "os_code/core/com/idle.h"
 #include "hardware/drivers/psram_std/psram_std.hpp"
 
 #include "os_code/core/rShell/rshell_appFramework.hpp"
@@ -115,6 +116,7 @@ static void input_task(void* pvParameters)
 
         if (notified) {
             gDeviceManager.updateEncoder();
+            idle_note();
         }
         //very bad i do not like
         gDeviceManager.updateButtons();
@@ -124,6 +126,7 @@ static void input_task(void* pvParameters)
         bool processed_any = false;
         while (xQueueReceive(ProcInputQueTarget, &ev, 0) == pdTRUE) {
             processed_any = true;
+            idle_note();
             ESP_LOGI(TAG, "Event key=0x%04X target=%d", ev.key, (int)ev.target);
 
 

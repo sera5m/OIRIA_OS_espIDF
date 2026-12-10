@@ -174,6 +174,7 @@ idf_component_register(
         "../os_code/core/com/wake_sub.c"
         "../os_code/core/com/wake_services.c"
         "../os_code/core/com/wake_sleep.c"
+        "../os_code/core/com/idle.c"
         "../os_code/core/com/hardware_auto_regtable.c"
         "../os_code/core/com/rs_collective_uart.c"
         "../os_code/core/com/rs_toplethos_httpd.cpp"

@@ -12,6 +12,8 @@
 #include "os_code/core/com/device_table.h"
 #include "os_code/core/com/dplbs.h"
 #include "os_code/core/com/ble_link.h"
+#include "os_code/core/com/idle.h"
+#include "os_code/core/com/wake_sub.h"
 #include "hardware/drivers/heartMonitor/hr_metrics.h"
 #include "hardware/drivers/heartMonitor/hr_live.h"
 #include "hardware/drivers/heartMonitor/hr_profile.h"
@@ -571,6 +573,17 @@ WindowManager::getInstance().UpdateAll(false, true, true, true);
 	g_display_dirty = true;
 		//if (core2TaskHandle) {  		 xTaskNotifyGive(core2TaskHandle);		} //why tf this here twice?
         esp_task_wdt_reset();
+
+        {
+            auto focused = appManager::getInstance().get_focused_app();
+            int menu = !focused;
+            if (focused) {
+                const char* n = focused->get_app_name();
+                if (n && strcmp(n, "menu") == 0) menu = 1;
+            }
+            if (menu && idle_ms() >= 5u * 60u * 1000u && wake_sleep_if_idle() == ESP_OK)
+                wake_on_cpu_return();
+        }
 
         } // "so no head?"====================================
 

@@ -1,21 +1,57 @@
 #include "wake_sub.h"
+#include "idle.h"
+#include "os_code/core/com/ble_link.h"
 #include "esp_sleep.h"
 #include "esp_log.h"
+#include "driver/uart.h"
+#include "freertos/FreeRTOS.h"
+#include "freertos/task.h"
+#include "esp_task_wdt.h"
+
+#if __has_include("esp_wifi.h")
+#include "esp_wifi.h"
+#define WAKE_HAS_WIFI 1
+#endif
 
 static const char* TAG = "wake";
 
-void wake_sleep_if_idle(void)
+static int radio_up(void)
 {
-    if (!wake_wants_sleep()) return;
+    if (ble_link_connected()) return 1;
+#ifdef WAKE_HAS_WIFI
+    wifi_mode_t mode = WIFI_MODE_NULL;
+    if (esp_wifi_get_mode(&mode) == ESP_OK && mode != WIFI_MODE_NULL) return 1;
+#endif
+    return 0;
+}
+
+esp_err_t wake_sleep_if_idle(void)
+{
+    esp_err_t e;
+    if (!wake_wants_sleep()) return ESP_ERR_INVALID_STATE;
+    if (radio_up()) {
+        ESP_LOGW(TAG, "radio is up, not sleeping");
+        return ESP_ERR_INVALID_STATE;
+    }
+    /* Flash and PSRAM sit on VDD_SPI. Leave it on or the framebuffer is gone. */
+    esp_sleep_pd_config(ESP_PD_DOMAIN_VDDSDIO, ESP_PD_OPTION_ON);
     esp_sleep_enable_timer_wakeup(5ULL * 60ULL * 1000000ULL);
 #ifdef CONFIG_ULP_COPROC_ENABLED
     esp_sleep_enable_ulp_wakeup();
 #endif
-    /* LORA_DIO1 in wiring.h is GPIO 13, which is the panel. The radio
-       shares the microSD SPI and its own DIO pin is not named yet.
-       Do not arm a wake on the LCD pin. */
+    esp_sleep_enable_gpio_wakeup();
+    uart_set_wakeup_threshold(UART_NUM_0, 3);
+    esp_sleep_enable_uart_wakeup(UART_NUM_0);
+    /* LORA_DIO1 is still the panel pin. Not armed. */
     ESP_LOGI(TAG, "light sleep");
-    esp_light_sleep_start();
+    esp_task_wdt_delete(NULL);
+    e = esp_light_sleep_start();
+    esp_task_wdt_add(NULL);
+    if (e == ESP_ERR_SLEEP_REJECT) {
+        ESP_LOGW(TAG, "sleep rejected, a wake source is already active");
+        idle_note();
+    }
+    return e;
 }
 
 void wake_service_return(void)

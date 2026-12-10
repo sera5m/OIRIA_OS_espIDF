@@ -5,6 +5,7 @@
    A reason seen before any app exists is kept. A later subscribe to it
    delivers it once. */
 #include "boot_mode_select.h"
+#include "esp_err.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -27,6 +28,9 @@ void wake_request_stay(int on);
 int wake_wants_sleep(void);
 void wake_dispatch(const wake_check_t* why);
 wake_check_t wake_last(void);
+/* Light sleep if nobody asked to stay and no radio is up.
+   ESP_ERR_SLEEP_REJECT means a pin was already active. That resets the idle clock. */
+esp_err_t wake_sleep_if_idle(void);
 void wake_on_cpu_return(void);
 /* Dispatch, then light-sleep if nobody asked to stay. Not used at boot. */
 void wake_service_return(void);

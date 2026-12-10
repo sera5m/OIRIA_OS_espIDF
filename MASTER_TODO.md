@@ -29,7 +29,7 @@ Those open items are the old prerequisite list. The order is:
 
 ### Boot, sleep, power
 
-- [ ] Idle policy: the rule is decided (menu, 5 minutes, no touch, no encoder, no stay request). `wake_service_return` is not wired to the menu. `light_sleep_enable` is still forced off. Current is not measured.
+- [x] Idle policy: menu (no focused app, or the app named menu), 5 minutes without touch or an encoder event, and no stay request. `wake_sleep_if_idle` keeps VDDSDIO on, arms the timer, the ULP, GPIO, and UART0, and refuses if Wi-Fi or BLE is up. `light_sleep_enable` stays off so the compositor is not slept mid-frame. Current is not measured.
 - [ ] `Fboot` stays the toolbox. `dplbs` stays the checklist. Do not split them. Do reconcile the duplicate `boot_role.c`.
 - [ ] Fuel gauge, charge-status pins, and battery sense are a board spin. See `BOARD_REVISION_TODO.md`. Firmware does not invent the pins.
 
