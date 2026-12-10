@@ -38,4 +38,4 @@ But yeah I was gonna use a comparability lut, then a second lut for "overrides" 
 
 `yap_sort_routes(mode, size, out, max)` walks the service list, keeps the ones whose transports can carry that mode, applies the size budget, estimates seconds from `TransmitterSpeeds`, and ranks fastest first. Override is flagged. Split is flagged when the payload is larger than the chunk.
 
-Send is a stub. The sorter only ranks.
+Send and receive live in `yap_backend`. An app picks the output and calls `yap_send`. LoRa and an HTTP POST are the links that move bytes. CC1101 is refused. `yap_poll` delivers a LoRa frame to `yap_on_recv`. The compose screen stays a stub. The sorter still only ranks.

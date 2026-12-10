@@ -21,6 +21,8 @@ idf_component_register(
         "../os_code/core/rShell/ext_programs/app_loader.c"
         "../os_code/core/rShell/ext_programs/host_syms.c"
         "../os_code/core/rShell/ext_programs/app_fetch.c"
+        "../os_code/yapSys/yap_frame.c"
+        "../os_code/yapSys/yap_backend.cpp"
         "../os_code/core/com/hw_report.c"
         "../os_code/core/com/boot_ui.c"
         "../hardware/drivers/rtc/ds3231.c"

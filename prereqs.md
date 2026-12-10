@@ -159,7 +159,7 @@ This order matches the spirit of SPEC_FOUNDATION.md and the shared-pieces-first 
 - Full DOM apply / second-chip puppeting.  
 - Cyberpunk fonts, background patterns, WebP/SVG.  
 - ext4 write or USB MSC (unless claimed in the release notes).  
-- yapSys integration (keep experimental until the door exists).  
+- yapSys UI (the compose screen is still a stub). The send/receive backend is in: LoRa and an HTTP POST. CC1101 is refused.  
 - Board respin items (fuel gauge, charge pins, etc.).
 
 Document limitations clearly rather than leaving silent stubs.
