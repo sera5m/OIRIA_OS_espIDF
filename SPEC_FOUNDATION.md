@@ -34,11 +34,11 @@ Complete when: every BOM part is a row. A row has a probe or an explicit "no pro
 |---|---|---|
 | Boot state machine | exists | Rescue, default, product configs exist. Role resolve is after table check. |
 | Device table | exists | Mutable runtime table. Immutable registry is generated. |
-| Wake reason | exists | Enum and priority. Apps cannot subscribe to a wake. |
+| Wake reason | exists | An app subscribes (`wake_subscribe`). A matching wake resumes it. `wake_on_cpu_return` is the call after light sleep. |
 | App manager | exists | Starts registered apps. Does not load from storage. |
-| Capability checks | partial | GPIO, wireless, wake, SD are gated. Not every call site. |
-| Resource table | missing | Master does not list which app owns which pool, pipe, GPIO. |
-| Performance mode | missing | No way to pin one app plus screen plus input and pause the rest. |
+| Capability checks | partial | GPIO, wireless, wake, SD are gated. GPIO and wireless are also exclusive rows. |
+| Resource table | exists | `res_claim` / `res_release_app`. GPIO and wireless refuse a second owner. |
+| Performance mode | exists | `enter_performance` / `leave_performance`. Pauses every other app. Screen and input are not apps. |
 | Unload | partial | `unload_app` drops the shared_ptr. Bad ELF still risks a reboot. |
 
 Complete when: an app starts, holds only what it was given, can be stopped, and the master can say what it held. A missing driver does not stop boot unless the config marks it critical.
@@ -58,9 +58,9 @@ The kernel is the boot machine, the device table, wake, and who gets the CPU. rs
 
 ### Change
 
-- **Subscribe.** An app registers for a wake reason. On that wake, the kernel resumes it. Today the reason is logged and dropped.
-- **Resource table.** On start, the app declares pools, pipes, GPIO, wireless. The master records it. On stop, the master releases it. A second app asking for the same GPIO is refused.
-- **Performance mode.** Explicit enter and leave. Enter pauses every app except the named one, the screen task, and the input task. Leave restores the previous set. This is a mode, not a new scheduler.
+- **Subscribe.** `wake_subscribe` names a reason. `wake_dispatch` (boot) and `wake_on_cpu_return` (after light sleep) call the resume hook. A reason with no subscriber is logged, not dropped.
+- **Resource table.** `res_claim` records pools, pipes, GPIO, wireless, SD, and wake. `res_release_app` runs on stop. A second app asking for the same GPIO or the wireless row is refused.
+- **Performance mode.** `enter_performance(name)` pauses every other running app. `leave_performance` resumes only those. Screen and input are not in the app list, so they keep running.
 - **Probe completion.** Encoder, button, USB serial get probes. BLE and LoRa stay absent until a driver exists, and the table says so.
 - **BOM rows.** IST8310, DS3231, PN532 get `hrs_*.h` rows with a null probe and a note. They are visible. They are not pretended to work.
 
@@ -111,19 +111,17 @@ You copy `app.elf` and `app.json` to `/sdcard/apps/<name>/`, pick it on the devi
 ## Order of work
 
 1. Finish probes and BOM rows. Apps cannot target a device the table hides.
-2. Resource table and wake subscribe. Kernel rework, no new scheduler.
+2. Resource table and wake subscribe. In. `res_table`, `wake_sub`, `enter_performance`.
 3. Loader picker and failure path. Builder repo emits the artifact.
 4. Apps. After the three above.
 
 
 ---
 
-## Next: sleep and wake
+## Next: the loader around the existing ELF call
 
-Drivers are registered. The next gap is sleep and wake.
+Wake subscribe, the resource table, and performance mode are in. Light sleep itself is still not entered by an idle policy.
 
-- An app cannot subscribe to a wake reason. The reason is logged and dropped.
-- ULP force tag and BMA400 shake-wake exist. Nothing resumes an app from them.
-- Performance mode is still missing. It waits on the resource table.
-
-Loader and builder wait on this. An app that is not loaded cannot subscribe.
+- Scan `/sdcard/apps/<name>/`, read `app.json`, call the existing loader.
+- A bad file unloads and returns to the menu.
+- Capabilities in `app.json` are checked against the resource table before start.

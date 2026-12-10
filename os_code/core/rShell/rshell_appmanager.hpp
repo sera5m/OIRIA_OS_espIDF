@@ -68,6 +68,10 @@ public:
 
     void pause_app(const std::string& name);
     void resume_app(const std::string& name);
+    /* Pauses every running app except `name`. Screen and input are not apps,
+       so they keep running. leave_performance resumes only what this paused. */
+    void enter_performance(const std::string& name);
+    void leave_performance();
     void kill_app(const std::string& name);
     void force_kill_app(const std::string& name);
     void draw_all();
@@ -166,6 +170,8 @@ private:
     std::unordered_map<std::string, AppManifest> app_manifests;
     std::unordered_map<std::string, std::weak_ptr<AppBase>> running_apps;
     std::vector<std::unique_ptr<RshellPipe>> active_pipes;
+    bool perf_ = false;
+    std::vector<std::string> perf_paused_;
 
     // Bumped by set_focused_app / unfocus. Compositor acks a sample, not "latest".
     std::atomic<uint32_t> focus_epoch_{0};

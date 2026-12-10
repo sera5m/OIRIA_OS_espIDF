@@ -9,6 +9,8 @@
 #include "os_code/middle_layer/input/hid_t.h"
 #include "os_code/core/rShell/streams/rshell_pump.hpp"
 #include "os_code/core/com/remote_cmds.h"
+#include "os_code/core/com/res_table.h"
+#include "os_code/core/com/wake_sub.h"
 //#include "os_code/middle_layer/input/input_handler.hpp" 
 #include "os_code/middle_layer/input/hid_t.h"
 
@@ -27,9 +29,23 @@ struct InputEvent;
 // =======================================================
 // Construction / Destruction
 // =======================================================
+static void resume_from_wake(const char* name, wake_reason_t reason)
+{
+    if (!name) return;
+    appManager& am = appManager::instance();
+    if (auto app = am.get_app_by_name(name)) {
+        app->resume();
+        app->on_wake((int)reason);
+        ESP_LOGI(TAG, "resumed '%s' for %d", name, (int)reason);
+    } else {
+        ESP_LOGI(TAG, "wake %d for '%s', not running", (int)reason, name);
+    }
+}
+
 appManager::appManager() : ref_wm(WindowManager::getInstance()) {
     ESP_LOGI(TAG, "AppManager initialized");
     notification_system_init();
+    wake_set_resume(resume_from_wake);
 }
 
 appManager::~appManager() {
@@ -188,6 +204,8 @@ void appManager::cleanup_old_app(std::shared_ptr<AppBase> old_app) {
     if (focused_app == old_app) {
         unfocus();
     }
+    res_release_app(old_app->get_app_name());
+    wake_unsubscribe(old_app->get_app_name());
 
     ESP_LOGI(TAG, "Cleaned up old app: %s", old_app->get_app_name());
 }
@@ -219,6 +237,28 @@ void appManager::pause_app(const std::string& name) {
 
 void appManager::resume_app(const std::string& name) {
     if (auto app = get_app(name)) app->resume();
+}
+
+void appManager::enter_performance(const std::string& name) {
+    if (perf_) return;
+    perf_paused_.clear();
+    for (auto& app : apps) {
+        if (!app || app->is_paused()) continue;
+        if (name == app->get_app_name()) continue;
+        perf_paused_.push_back(app->get_app_name());
+        app->pause();
+    }
+    perf_ = true;
+    ESP_LOGI(TAG, "performance: pinned '%s', paused %u (screen and input stay)",
+             name.c_str(), (unsigned)perf_paused_.size());
+}
+
+void appManager::leave_performance() {
+    if (!perf_) return;
+    for (const auto& n : perf_paused_) resume_app(n);
+    perf_paused_.clear();
+    perf_ = false;
+    ESP_LOGI(TAG, "performance: restored");
 }
 
 void appManager::kill_app(const std::string& name) {
@@ -482,6 +522,7 @@ static bool emplace_pipe(std::vector<std::unique_ptr<RshellPipe>>& pipes,
     }
 
     DataStreamerPump::register_pipe(pipe.get());
+    res_claim(source->get_app_name(), RES_PIPE, (int)(uintptr_t)pipe.get());
     ESP_LOGI(TAG, "Pipe %s kind=%d from %s to %zu targets",
              pipe->id.c_str(), (int)kind, source->get_app_name(), targets.size());
     pipes.push_back(std::move(pipe));

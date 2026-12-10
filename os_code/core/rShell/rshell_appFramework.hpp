@@ -111,10 +111,16 @@ public:
     bool require_capability(AppCapability cap, const char* what) const;
 
     bool request_gpio_access(const char* why = nullptr) const;
+    /* Capability plus the resource table. A pin held by another app is refused. */
+    bool claim_gpio(int pin);
     bool request_wireless(const char* why = nullptr) const;
     bool request_wake(const char* why = nullptr) const;
+    /* CAN_WAKE_DEVICE, then the kernel list. A wake already seen for this
+       reason is delivered once through on_wake. */
+    bool subscribe_wake(int reason);
+    virtual void on_wake(int reason) { (void)reason; }
 
-    const char* get_app_name() const { return cfg_.name; }
+    bool is_paused() const { return paused_.load(); }
 
     std::shared_ptr<DataPool> establish_pool(size_t bytes, e_type_storage stype);
     std::unique_ptr<PoolRing> establish_ring(size_t bytes, e_type_storage stype);

@@ -4,6 +4,8 @@
 #include "esp_log.h"
 #include "esp_timer.h"
 #include "os_code/core/window_env/MWenv.hpp"
+#include "os_code/core/com/res_table.h"
+#include "os_code/core/com/wake_sub.h"
 
 static const char* TAG = "AppFramework";
 
@@ -156,12 +158,28 @@ bool AppBase::request_gpio_access(const char* why) const {
     return require_capability(AppCapability::RAW_GPIO_ACCESS, why ? why : "gpio");
 }
 
+bool AppBase::claim_gpio(int pin) {
+    if (!request_gpio_access("gpio")) return false;
+    if (res_claim(get_app_name(), RES_GPIO, pin) != ESP_OK) return false;
+    return true;
+}
+
 bool AppBase::request_wireless(const char* why) const {
-    return require_capability(AppCapability::USES_WIRELESS, why ? why : "wireless");
+    if (!require_capability(AppCapability::USES_WIRELESS, why ? why : "wireless"))
+        return false;
+    if (res_claim(get_app_name(), RES_WIRELESS, 0) != ESP_OK) return false;
+    return true;
 }
 
 bool AppBase::request_wake(const char* why) const {
     return require_capability(AppCapability::CAN_WAKE_DEVICE, why ? why : "wake");
+}
+
+bool AppBase::subscribe_wake(int reason) {
+    if (!request_wake("subscribe")) return false;
+    if (wake_subscribe(get_app_name(), (wake_reason_t)reason) != ESP_OK) return false;
+    res_claim(get_app_name(), RES_WAKE, reason);
+    return true;
 }
 
 std::shared_ptr<DataPool> AppBase::establish_pool(size_t bytes, e_type_storage stype) {
@@ -174,6 +192,7 @@ std::shared_ptr<DataPool> AppBase::establish_pool(size_t bytes, e_type_storage s
         pool->set_owner_identity(this, true);
         pool->attach();
         owned_pools.push_back(pool);
+        res_claim(get_app_name(), RES_POOL, (int)(uintptr_t)pool.get());
         on_outlet_established(pool.get());
     }
     return pool;

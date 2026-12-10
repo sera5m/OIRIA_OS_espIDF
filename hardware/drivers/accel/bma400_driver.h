@@ -146,9 +146,9 @@ esp_err_t bma400_configure_shake_wake(bma400_dev_t *dev, float threshold_g);
  * (active-high by default after configure_shake_wake).
  * Requires int1_pin to be a real GPIO.
  *
- * NOTE: There is currently no rshell on_wakeup(reason) hook in fboot/sss.
- * After esp_light_sleep_start() returns, the caller must inspect the wake
- * cause (esp_sleep_get_wakeup_cause()) and decide what to do.
+ * After esp_light_sleep_start() returns, call wake_on_cpu_return()
+ * (os_code/core/com/wake_sub.h). That reads the cause and resumes
+ * whoever subscribed to it.
  */
 esp_err_t bma400_arm_cpu_wakeup(bma400_dev_t *dev);
 

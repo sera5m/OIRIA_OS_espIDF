@@ -85,8 +85,7 @@ These block multiple systems. They come from the style guide’s layer direction
 
 **Hard prerequisites:**
 - `dplbs` is the single boot owner (`Fboot` reconciled).
-- Resource table and wake-subscription mechanism (SPEC_FOUNDATION.md).
-- Performance mode (pause all but named app + screen + input) built on the resource table.
+- Resource table and wake subscription are in (`res_table`, `wake_sub`). Light sleep is still not entered by an idle policy, and current draw is not measured.
 - Idle policy written down (timeout, wake sources: encoder, button, BMA, BLE, ULP).
 - `light_sleep_enable` no longer forced false; early rescue and `/bootseq` verified after a sleep cycle.
 - Shared-state contract between main CPU and ULP documented and synchronized (no silent zero defaults).

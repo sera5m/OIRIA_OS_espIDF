@@ -1,4 +1,5 @@
 #include "dplbs.h"
+#include "wake_sub.h"
 #include "motion_svc.h"
 #include "ds3231.h"
 #include <stdio.h>
@@ -157,6 +158,7 @@ static void run_state(dplbs_state_t s, dplbs_ctx_t* ctx) {
             if (ctx->force_wake) {
                 ESP_LOGW(TAG, "force_wake: stay awake until reason handled");
             }
+            wake_dispatch(&why);
             boot_ui_stage("[BOOT REASON]", "wake captured", true);
             break;
         }
