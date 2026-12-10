@@ -66,6 +66,11 @@ typedef struct {
 esp_err_t fs_ext4_read_super(fs_volume_t* vol, const fs_part_t* part, fs_ext4_info_t* out);
 
 void fs_set_last_volume(fs_volume_t* v);
+fs_volume_t* fs_get_last_volume(void);
+
+/* /fs ... from the serial or BLE command path. Writes the reply into out.
+   Returns 1 if the line was a filesystem command. Backends stay in here. */
+int fs_command(const char* line, char* out, size_t cap);
 
 
 /* Lightweight presence check. Call from apps or a 15s timer. */

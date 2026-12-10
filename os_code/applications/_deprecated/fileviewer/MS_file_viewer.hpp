@@ -10,7 +10,7 @@
 #include "os_code/core/rShell/rshell_appmanager.hpp"
 #include "os_code/core/window_env/MWenv.hpp"
 #include "os_code/middle_layer/input/hid_t.h"
-#include "hardware/drivers/sd_card/d_sdc.h"
+#include "hardware/drivers/sd_card/ofv_mode.h"
 
 typedef enum {
     FV_MAIN = 0,

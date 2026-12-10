@@ -16,7 +16,7 @@
 #include "esp_log.h"
 #include "esp_timer.h"
 #include "hardware/drivers/psram_std/psram_std.hpp"
-#include "hardware/drivers/sd_card/d_sdc.h"
+
 #include "os_code/core/rShell/rshell_appFramework.hpp"
 #include "os_code/core/rShell/rshell_appmanager.hpp"
 

@@ -5,7 +5,7 @@
  * a stub and are not consulted.
  */
 #include "esp_err.h"
-#include "hardware/drivers/sd_card/d_sdc.h"
+#include "hardware/drivers/sd_card/ofv_mode.h"
 #include <stddef.h>
 #include <stdint.h>
 

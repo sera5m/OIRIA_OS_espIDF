@@ -11,7 +11,7 @@
 
 #include "rshell_streamdefs.h"
 #include "os_code/core/rShell/enviroment/env_vars.h"
-#include "hardware/drivers/sd_card/d_sdc.h"
+
 #include "os_code/core/rShell/streams/rshell_nv_pool.hpp"
 
 class AppBase;

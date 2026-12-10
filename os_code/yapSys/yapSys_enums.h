@@ -1,4 +1,4 @@
-#include "hardware/drivers/sd_card/d_sdc.h" //file mode
+#include "hardware/drivers/sd_card/ofv_mode.h"
 
 //enums for comunication type
 typedef enum {

@@ -1,5 +1,5 @@
 #include "img.h"
-#include "hardware/drivers/sd_card/d_sdc.h"
+#include "hardware/drivers/sd_card/ofv_mode.h"
 #include "JPEGDEC.h"
 #include "PNGdec.h"
 #include "AnimatedGIF.h"

@@ -74,6 +74,17 @@ void res_release_app(const char* app)
     }
 }
 
+void res_release(const char* app, res_kind_t kind, int id)
+{
+    if (!app) return;
+    for (int i = 0; i < RES_MAX; ++i) {
+        if (!rows[i].used || rows[i].kind != (uint8_t)kind || rows[i].id != id)
+            continue;
+        if (strncmp(rows[i].name, app, RES_NAME) == 0)
+            rows[i].used = 0;
+    }
+}
+
 int res_owner(res_kind_t kind, int id, char* name, size_t n)
 {
     for (int i = 0; i < RES_MAX; ++i) {

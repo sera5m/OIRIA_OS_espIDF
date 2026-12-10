@@ -6,7 +6,7 @@
  *
  * Per-file tags (xattrs) are not here. This is type-level only.
  */
-#include "d_sdc.h"
+#include "ofv_mode.h"
 
 #ifdef __cplusplus
 extern "C" {

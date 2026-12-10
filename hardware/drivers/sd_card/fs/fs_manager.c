@@ -3,6 +3,7 @@
 #include "fs_ntfs.h"
 #include "fs_manager.h"
 #include "fs_usb.h"
+#include "os_code/core/com/res_table.h"
 #include "fs_probe.h"
 #include "esp_log.h"
 #include <stdio.h>
@@ -110,6 +111,7 @@ esp_err_t fs_mount_first(fs_volume_t* vol)
             vol->mounted_index = i;
             vol->vol_state = FS_VOL_MOUNTED;
             ESP_LOGI(TAG, "FAT part %d mounted at %s", i, vol->mount_point);
+            res_claim("storage", RES_SD, 0);
             return ESP_OK;
         }
         if (t == FS_EXFAT) {
@@ -139,6 +141,8 @@ esp_err_t fs_mount_first(fs_volume_t* vol)
     }
     if (vol->mounted_index < 0)
         vol->vol_state = FS_VOL_PROBED;
+    else
+        res_claim("storage", RES_SD, 0);
     return (vol->mounted_index >= 0) ? ESP_OK : ESP_ERR_NOT_FOUND;
 }
 
@@ -225,6 +229,7 @@ esp_err_t fs_poll(fs_volume_t* vol)
     if (vol->card_state == FS_CARD_READY) {
         vol->card_state = FS_CARD_REMOVED;
         vol->vol_state = FS_VOL_UNMOUNTED;
+        res_release("storage", RES_SD, 0);
         ESP_LOGW(TAG, "card removed");
     }
     return err;
@@ -256,6 +261,7 @@ esp_err_t fs_eject(fs_volume_t* vol, const char* target)
         fs_lwext4_unmount();
         fs_unmount(vol);
         vol->card_state = FS_CARD_REMOVED;
+        res_release("storage", RES_SD, 0);
         ESP_LOGI(TAG, "ejected sd");
         return ESP_OK;
     }

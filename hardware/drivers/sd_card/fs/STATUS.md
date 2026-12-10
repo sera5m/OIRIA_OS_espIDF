@@ -16,7 +16,7 @@
   The 1 MiB `sys` partition mounts at `/sys` from `S_MEDIUM_HW`.
 - **Query.** `fs_query` walks a root and filters by name, OFV mode, or tag.
   Fileviewer search accepts `type:` and `tag:`. `/fs query` does the same.
-- **HTTP GET.** `fs_http_get(url, path)` and `/fs get`. aria2 is not here.
+- **Door.** `/fs` is `fs_command` in `fs_cmd.c`. Callers include `fs_manager.h` only. Mount claims `RES_SD`. Eject releases it. File types are `ofv_mode.h`, not `d_sdc.h`.
 
 ## Still external
 

@@ -57,7 +57,13 @@ int main(void)
     CHECK(res_dump(dump, sizeof(dump)) == 5);
     res_release_app("alpha");
     CHECK(res_owner(RES_GPIO, 4, owner, sizeof(owner)) == 0);
-    CHECK(res_claim("beta", RES_GPIO, 4) == ESP_OK);
+    res_release("beta", RES_GPIO, 5);
+    CHECK(res_owner(RES_GPIO, 4, owner, sizeof(owner)) == 0);
+    CHECK(res_claim("beta", RES_SD, 0) == ESP_OK);
+    CHECK(res_claim("alpha", RES_SD, 0) == ESP_OK);
+    res_release("beta", RES_SD, 0);
+    CHECK(res_owner(RES_SD, 0, owner, sizeof(owner)) == 1);
+    CHECK(strcmp(owner, "alpha") == 0);
     CHECK(res_claim(NULL, RES_GPIO, 1) == ESP_ERR_INVALID_ARG);
 
     wake_set_resume(on_resume);

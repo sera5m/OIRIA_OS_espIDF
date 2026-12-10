@@ -25,6 +25,8 @@ typedef enum {
    same row again is ESP_OK. */
 esp_err_t res_claim(const char* app, res_kind_t kind, int id);
 void res_release_app(const char* app);
+/* Drop one row. Other rows for the same name stay. */
+void res_release(const char* app, res_kind_t kind, int id);
 /* 1 and the owner's name if an exclusive row is held. 0 if free. */
 int res_owner(res_kind_t kind, int id, char* name, size_t n);
 /* Writes one line per row into out. Returns the number of rows. */

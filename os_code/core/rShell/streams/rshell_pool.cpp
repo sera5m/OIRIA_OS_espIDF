@@ -12,7 +12,7 @@
 #include "os_code/core/rShell/enviroment/env_vars.h"
 // Software segments. There is no MMU. Pools are written by one owner,
 // or by more than one writer only through the access mutex.
-#include "hardware/drivers/sd_card/d_sdc.h"
+
 #include "os_code/core/rShell/streams/rshell_nv_pool.hpp"
 #include <cstring>
 
