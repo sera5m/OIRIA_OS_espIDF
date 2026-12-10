@@ -23,6 +23,7 @@ extern void      startInputTask(void);
 extern void      os_conf_load(const char* path);
 extern void      os_conf_apply_power(void);
 extern void      notification_system_init(void);
+extern void      wake_services_init(void);
 extern void      hr_metrics_init(void);
 extern void      hr_live_init(void);
 extern void      hr_profile_init(void);
@@ -246,6 +247,7 @@ static void run_state(dplbs_state_t s, dplbs_ctx_t* ctx) {
                 fclose(f);
             }
             ESP_LOGI(TAG, "optional checks");
+            wake_services_init();
             boot_ui_stage("[OPTIONAL]", "lastboot written", true);
             break;
         }

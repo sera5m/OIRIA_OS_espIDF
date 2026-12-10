@@ -13,3 +13,5 @@ bool ble_link_connected(void);
 // every `seconds`. The CPU may light-sleep between notifies
 // if PM light sleep is enabled.
 void ble_link_set_sleep_window(uint8_t seconds);
+/* One heartbeat notify if a central is connected. No-op if BT is off. */
+void ble_link_heartbeat(void);

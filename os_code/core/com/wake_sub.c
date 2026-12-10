@@ -19,6 +19,19 @@ static wake_resume_fn resume_fn;
 static wake_check_t last_wake;
 static int have_last;
 static uint32_t wake_gen;
+static int stay;
+
+#define WAKE_LSN_MAX 12
+
+typedef struct {
+    char name[WAKE_NAME];
+    wake_reason_t reason;
+    wake_listen_fn fn;
+    void* user;
+    int used;
+} wake_lsn_t;
+
+static wake_lsn_t lsns[WAKE_LSN_MAX];
 
 static uint32_t bit_for(wake_reason_t r)
 {
@@ -103,10 +116,57 @@ void wake_unsubscribe(const char* app)
     }
 }
 
+esp_err_t wake_listen(const char* name, wake_reason_t reason, wake_listen_fn fn, void* user)
+{
+    int free_i = -1;
+    if (!name || !name[0] || !fn || reason <= WAKE_REASON_UNKNOWN || reason >= WAKE_REASON_COUNT)
+        return ESP_ERR_INVALID_ARG;
+    for (int i = 0; i < WAKE_LSN_MAX; ++i) {
+        if (!lsns[i].used) {
+            if (free_i < 0) free_i = i;
+            continue;
+        }
+        if (lsns[i].reason == reason && strncmp(lsns[i].name, name, WAKE_NAME) == 0) {
+            lsns[i].reason = reason;
+            lsns[i].fn = fn;
+            lsns[i].user = user;
+            return ESP_OK;
+        }
+    }
+    if (free_i < 0) return ESP_ERR_NO_MEM;
+    memset(&lsns[free_i], 0, sizeof(lsns[free_i]));
+    strncpy(lsns[free_i].name, name, WAKE_NAME - 1);
+    lsns[free_i].reason = reason;
+    lsns[free_i].fn = fn;
+    lsns[free_i].user = user;
+    lsns[free_i].used = 1;
+    ESP_LOGI(TAG, "listen '%s' on %s", name, wake_reason_name(reason));
+    return ESP_OK;
+}
+
+void wake_unlisten(const char* name)
+{
+    if (!name) return;
+    for (int i = 0; i < WAKE_LSN_MAX; ++i) {
+        if (lsns[i].used && strncmp(lsns[i].name, name, WAKE_NAME) == 0)
+            lsns[i].used = 0;
+    }
+}
+
+void wake_request_stay(int on) { stay = on ? 1 : 0; }
+
+int wake_wants_sleep(void)
+{
+    if (stay) return 0;
+    if (have_last && last_wake.force_wake) return 0;
+    return 1;
+}
+
 void wake_dispatch(const wake_check_t* why)
 {
     int n = 0;
     if (!why) return;
+    stay = 0;
     last_wake = *why;
     have_last = 1;
     if (why->primary == WAKE_REASON_UNKNOWN && !why->reasons) {
@@ -114,6 +174,11 @@ void wake_dispatch(const wake_check_t* why)
         return;
     }
     if (++wake_gen == 0) wake_gen = 1;
+    for (int i = 0; i < WAKE_LSN_MAX; ++i) {
+        if (!lsns[i].used || !lsns[i].fn || !matches(lsns[i].reason, why)) continue;
+        lsns[i].fn(lsns[i].reason, lsns[i].user);
+        n++;
+    }
     for (int i = 0; i < WAKE_SUB_MAX; ++i) {
         if (!subs[i].used || !matches(subs[i].reason, why)) continue;
         deliver_once(&subs[i]);

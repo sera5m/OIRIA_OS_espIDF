@@ -83,27 +83,7 @@ static esp_err_t build(const yap_msg_t* msg, uint8_t** out, int* nout)
 
 static esp_err_t send_lora(const uint8_t* frame, int n)
 {
-    int off = 0;
-    int count;
-    if (n > (int)sizeof(acc)) return ESP_ERR_INVALID_SIZE;
-    count = (n + 250) / 251;
-    if (count < 1) count = 1;
-    if (count > 255) return ESP_ERR_INVALID_SIZE;
-    for (int seq = 0; seq < count; ++seq) {
-        uint8_t pkt[255];
-        int chunk = n - off;
-        esp_err_t e;
-        if (chunk > 251) chunk = 251;
-        pkt[0] = 'Y';
-        pkt[1] = '1';
-        pkt[2] = (uint8_t)seq;
-        pkt[3] = (uint8_t)count;
-        if (chunk) memcpy(pkt + 4, frame + off, (size_t)chunk);
-        e = lora1262_send(pkt, (size_t)(4 + chunk));
-        if (e != ESP_OK) return e;
-        off += chunk;
-    }
-    return ESP_OK;
+    return yap_queue_lora(frame, n);
 }
 
 static esp_err_t send_http(const uint8_t* frame, int n)
@@ -185,6 +165,54 @@ static void take_lora(const uint8_t* pkt, size_t n)
         return;
     }
     deliver(COMM_LORA, pkt, n);
+}
+
+static uint8_t qframe[1024];
+static int q_n;
+static int q_seq;
+static int q_count;
+static int tx_armed;
+
+esp_err_t yap_queue_lora(const uint8_t* frame, int n)
+{
+    int count;
+    if (!frame || n <= 0) return ESP_ERR_INVALID_ARG;
+    if (n > (int)sizeof(qframe)) return ESP_ERR_INVALID_SIZE;
+    count = (n + 250) / 251;
+    if (count < 1 || count > 255) return ESP_ERR_INVALID_SIZE;
+    memcpy(qframe, frame, (size_t)n);
+    q_n = n;
+    q_seq = 0;
+    q_count = count;
+    tx_armed = 0;
+    return ESP_OK;
+}
+
+int yap_tx_armed(void) { return tx_armed; }
+
+void yap_lora_kick(void)
+{
+    int off, chunk;
+    uint8_t pkt[255];
+    if (tx_armed) {
+        if (!lora1262_tx_done()) return;
+        tx_armed = 0;
+        q_seq++;
+    }
+    if (q_n > 0 && q_seq < q_count) {
+        off = q_seq * 251;
+        chunk = q_n - off;
+        if (chunk > 251) chunk = 251;
+        if (chunk < 0) chunk = 0;
+        pkt[0] = 'Y';
+        pkt[1] = '1';
+        pkt[2] = (uint8_t)q_seq;
+        pkt[3] = (uint8_t)q_count;
+        if (chunk) memcpy(pkt + 4, qframe + off, (size_t)chunk);
+        if (lora1262_send_arm(pkt, (size_t)(4 + chunk)) == ESP_OK)
+            tx_armed = 1;
+    }
+    yap_poll();
 }
 
 esp_err_t yap_poll(void)

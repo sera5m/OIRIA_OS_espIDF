@@ -32,6 +32,11 @@ static void start_adv(void);
 static void hb_timer_cb(TimerHandle_t t)
 {
     (void)t;
+    ble_link_heartbeat();
+}
+
+void ble_link_heartbeat(void)
+{
     if (s_conn == BLE_HS_CONN_HANDLE_NONE || s_ntf_handle == 0) return;
     const char *msg = "hb\n";
     struct os_mbuf *om = ble_hs_mbuf_from_flat(msg, 3);
@@ -199,5 +204,6 @@ void ble_link_start(void)
 }
 bool ble_link_connected(void) { return false; }
 void ble_link_set_sleep_window(uint8_t seconds) { (void)seconds; }
+void ble_link_heartbeat(void) {}
 
 #endif

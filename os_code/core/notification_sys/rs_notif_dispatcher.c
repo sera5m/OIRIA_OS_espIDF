@@ -6,7 +6,7 @@
 #include "shared_state.h"
 // shared_state.c
 
-#include "ulp_riscv.h"      
+#include "hardware/drivers/audio/audio.h"      
 static const char* TAG = "NOTIF";
 
 #define MAX_NOTIFICATIONS 8
@@ -48,27 +48,54 @@ bool notification_post(const char* title, const char* msg, uint8_t duration_s,
     return true;
 }
 
-void notification_process(void) {
-    // Process immediate notifications, etc.
-    // For now just a stub
+void notification_process(void)
+{
+    for (int i = 0; i < notif_count; ++i) {
+        Notification* n = &notifs[i];
+        if (!n->run_even_when_sleep && !n->immediate) continue;
+        if (n->use_buzzer) audio_tone(n->loudness ? 440 + n->loudness * 20 : 440);
+        ESP_LOGI(TAG, "fired: %s", n->title);
+        n->run_even_when_sleep = false;
+        n->immediate = false;
+    }
 }
 
-
-
-
-void ulp_add_alarm_from_main(uint8_t hour, uint8_t minute, uint8_t days, bool enabled, bool vibrate, bool repeat_daily) {
-    
-    // For now, just store it in RTC memory if you have alarm fields
-    // Or call shared_state functions
-    ESP_LOGI("ALARM", "Alarm set: %02d:%02d (stub - implement later)", hour, minute);
-    
-    // If you add alarm fields to SharedState struct:
-    // shared_state_read();
-    // shared_state.alarm_hour = hour;
-    // shared_state.alarm_minute = minute;
-    // shared_state_write();
+void ulp_add_alarm_from_main(uint8_t hour, uint8_t minute, uint8_t days, bool enabled, bool vibrate, bool repeat_daily)
+{
+    extern uint8_t ulp_alarm0_hh __attribute__((weak));
+    extern uint8_t ulp_alarm0_mm __attribute__((weak));
+    extern uint8_t ulp_alarm_enabled __attribute__((weak));
+    (void)days; (void)vibrate; (void)repeat_daily;
+    if (!&ulp_alarm0_hh || !&ulp_alarm0_mm || !&ulp_alarm_enabled) {
+        ESP_LOGW(TAG, "alarm %02d:%02d, ULP symbols absent", hour, minute);
+        return;
+    }
+    ulp_alarm0_hh = hour;
+    ulp_alarm0_mm = minute;
+    if (enabled) ulp_alarm_enabled |= 1u;
+    else ulp_alarm_enabled &= ~1u;
+    ESP_LOGI(TAG, "alarm %02d:%02d %s", hour, minute, enabled ? "on" : "off");
 }
 
-void ulp_add_timer_from_main(uint32_t seconds, uint8_t id) {
-    ESP_LOGI("NOTIF", "Timer %lu sec (stub)", (unsigned long)seconds);
+void ulp_add_timer_from_main(uint32_t seconds, uint8_t id)
+{
+    extern uint16_t ulp_timer0_remain_min __attribute__((weak));
+    extern uint16_t ulp_timer1_remain_min __attribute__((weak));
+    extern uint16_t ulp_timer2_remain_min __attribute__((weak));
+    extern uint8_t ulp_timer_running __attribute__((weak));
+    uint16_t mins = (uint16_t)((seconds + 59) / 60);
+    uint16_t* slot = 0;
+    if (!mins) mins = 1;
+    if (id > 2) id = 0;
+    if (!&ulp_timer_running) {
+        ESP_LOGW(TAG, "timer %u, ULP symbols absent", (unsigned)seconds);
+        return;
+    }
+    if (id == 0 && &ulp_timer0_remain_min) slot = &ulp_timer0_remain_min;
+    if (id == 1 && &ulp_timer1_remain_min) slot = &ulp_timer1_remain_min;
+    if (id == 2 && &ulp_timer2_remain_min) slot = &ulp_timer2_remain_min;
+    if (!slot) return;
+    *slot = mins;
+    ulp_timer_running |= (uint8_t)(1u << id);
+    ESP_LOGI(TAG, "timer %u set to %u min", id, mins);
 }

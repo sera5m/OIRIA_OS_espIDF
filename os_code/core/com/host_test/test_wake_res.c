@@ -95,6 +95,26 @@ int main(void)
     CHECK(wake_subscribe(NULL, WAKE_REASON_TIMER) == ESP_ERR_INVALID_ARG);
     CHECK(wake_subscribe("x", WAKE_REASON_UNKNOWN) == ESP_ERR_INVALID_ARG);
 
+    {
+        static int heard;
+        static wake_reason_t heard_why;
+        void on_lsn(wake_reason_t why, void* user) {
+            (void)user;
+            heard++;
+            heard_why = why;
+        }
+        heard = 0;
+        CHECK(wake_listen("tick", WAKE_REASON_TIMER, on_lsn, 0) == ESP_OK);
+        w.primary = WAKE_REASON_TIMER;
+        w.reasons = WAKE_MSG_TIMER;
+        wake_dispatch(&w);
+        CHECK(heard == 1 && heard_why == WAKE_REASON_TIMER);
+        wake_unlisten("tick");
+        wake_dispatch(&w);
+        CHECK(heard == 1);
+        CHECK(wake_listen(0, WAKE_REASON_TIMER, on_lsn, 0) == ESP_ERR_INVALID_ARG);
+    }
+
     if (fails) {
         fprintf(stderr, "%d failed\n", fails);
         return 1;

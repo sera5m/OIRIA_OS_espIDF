@@ -38,6 +38,11 @@ void yap_on_recv(yap_rx_fn fn, void* user);
 /* Pull one LoRa packet, if the radio has one, and deliver a full frame.
    No packet is ESP_OK. The radio not being up is ESP_OK. */
 esp_err_t yap_poll(void);
+/* Queue one LoRa frame. The periodic listener sends a single piece. */
+esp_err_t yap_queue_lora(const uint8_t* frame, int n);
+/* One piece if the radio is idle, then one receive poll. */
+void yap_lora_kick(void);
+int yap_tx_armed(void);
 
 #ifdef __cplusplus
 }

@@ -1,7 +1,9 @@
-#include "max30102_sensor.h"
+#include "heartrate_sensor.h"
 #include "hr_metrics.h"
 #include "hr_live.h"
 #include "hr_profile.h"
+#include "i2c_bus.h"
+#include "motion_svc.h"
 #include "esp_log.h"
 #include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
@@ -316,4 +318,23 @@ esp_err_t max30102_read_temperature(max30102_dev_t *dev, float *temp_c)
     rd(dev, MAX30102_REG_TEMP_FRAC, &tf, 1);
     *temp_c = (int8_t)ti + tf * 0.0625f;
     return ESP_OK;
+}
+
+void max30102_wake_sample(void)
+{
+    static max30102_dev_t dev;
+    static int ready;
+    i2c_master_bus_handle_t bus;
+    motion_snap_t m;
+    if (hr_live_state() == HR_LIVE_RUNNING) return;
+    bus = i2c_bus_get();
+    if (!bus) return;
+    if (!ready) {
+        if (max30102_init(&dev, bus, GPIO_NUM_NC) != ESP_OK) return;
+        ready = 1;
+    }
+    max30102_set_mode(&dev, MAX30102_STATE_HR);
+    motion_get(&m);
+    max30102_update_with_motion(&dev, m.x_g, m.y_g, m.z_g);
+    max30102_shutdown(&dev);
 }

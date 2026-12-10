@@ -156,8 +156,8 @@ esp_err_t lora1262_config(uint32_t freq_hz, uint8_t sf, uint32_t bw_hz) {
     return ESP_OK;
 }
 
-esp_err_t lora1262_send(const uint8_t* payload, size_t n) {
-    if (s != DEV_SM_READY || !payload || n == 0 || n > 255) return ESP_ERR_INVALID_ARG;
+static esp_err_t load_and_tx(const uint8_t* payload, size_t n)
+{
     lora1262_set_standby();
     uint8_t wr[260] = { 0x00 };
     memcpy(wr + 1, payload, n);
@@ -165,15 +165,31 @@ esp_err_t lora1262_send(const uint8_t* payload, size_t n) {
     uint8_t pkt[6] = { 0x00, 0x08, 0x00, (uint8_t)n, 0x01, 0x00 };
     xfer(CMD_SET_PKTPAR, pkt, NULL, 6);
     uint8_t tx[3] = { 0x00, 0x00, 0x00 };
-    if (xfer(CMD_SET_TX, tx, NULL, 3) != ESP_OK) return ESP_FAIL;
+    return xfer(CMD_SET_TX, tx, NULL, 3);
+}
+
+esp_err_t lora1262_send_arm(const uint8_t* payload, size_t n)
+{
+    if (s != DEV_SM_READY || !payload || n == 0 || n > 255) return ESP_ERR_INVALID_ARG;
+    return load_and_tx(payload, n);
+}
+
+int lora1262_tx_done(void)
+{
+    uint8_t irq[3] = {0};
+    if (s != DEV_SM_READY) return 0;
+    xfer(CMD_GET_IRQ, NULL, irq, 2);
+    if (!(irq[2] & IRQ_TX_DONE)) return 0;
+    uint8_t clr[2] = { 0xFF, 0xFF };
+    xfer(CMD_CLR_IRQ, clr, NULL, 2);
+    return 1;
+}
+
+esp_err_t lora1262_send(const uint8_t* payload, size_t n) {
+    if (s != DEV_SM_READY || !payload || n == 0 || n > 255) return ESP_ERR_INVALID_ARG;
+    if (load_and_tx(payload, n) != ESP_OK) return ESP_FAIL;
     for (int i = 0; i < 200; ++i) {
-        uint8_t irq[3] = {0};
-        xfer(CMD_GET_IRQ, NULL, irq, 2);
-        if (irq[2] & IRQ_TX_DONE) {
-            uint8_t clr[2] = { 0xFF, 0xFF };
-            xfer(CMD_CLR_IRQ, clr, NULL, 2);
-            return ESP_OK;
-        }
+        if (lora1262_tx_done()) return ESP_OK;
         vTaskDelay(pdMS_TO_TICKS(5));
     }
     return ESP_ERR_TIMEOUT;

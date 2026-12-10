@@ -8,22 +8,20 @@ The event list is the hole. `wake_subscribe` resumes an app and leaves it up. No
 
 ## The service
 
-- [ ] `wake_listen` / `wake_unlisten` beside `wake_sub`. Same wake reasons. A listener is a name and a function, not an app.
-- [ ] `wake_dispatch` runs listeners first, then the resume list.
-- [ ] After both lists, sleep unless `stay_awake` is set. Light sleep is still never entered. This is the path that enters it.
-- [ ] A listener that blocks or creates a task is a bug.
+- [x] `wake_listen` / `wake_unlisten` beside `wake_sub`. Listeners run before the resume list, on every matching wake.
+- [x] `wake_service_return` dispatches, then light-sleeps unless `wake_request_stay` or `force_wake`. It is not called from boot and not from the frame loop. Nothing enters the first sleep yet.
+- [x] Listeners registered from `wake_services_init` at the end of dplbs optional.
 
 ## Who needs a listen
 
-- [ ] **LoRa send.** One `Y1` fragment on `WAKE_REASON_PERIODIC` (the ULP's fifth-minute tick). Arm `DIO1`, start TX, sleep until the radio finishes. Do not spin in `lora1262_send`. Do not put the radio on the ULP.
-- [ ] **LoRa receive.** The same tick calls `yap_poll` once. A finished frame goes to `yap_on_recv`. Then sleep.
-- [ ] **Notifications.** Honor `run_even_when_sleep`. A posted alarm or timer is a listener, not a log line. `notification_process` becomes that dispatch, or it is deleted and the listen list is the only one.
-- [ ] **Buzzer.** A notification that asks for a beep listens, calls `audio_tone`, and returns. Not a task.
-- [ ] **ULP alarms and timers.** The bits already exist (`ULP_WAKE_ALARM`, `ULP_WAKE_TIMER`). The main-side functions those bits call are the stubs above.
-- [ ] **Heart rate.** One `hr_live` sample on a periodic wake while the health app is not open. The app, when it is open, still reads the samples. It does not have to be the thing that takes them.
-- [ ] **Shake.** `WAKE_REASON_SENSOR_PING` can listen (record the hit, maybe beep) without resuming an app. Resuming the app stays `wake_subscribe`.
-- [ ] **BLE heartbeat.** `ble_link` already wants a notify and a long interval, and the timer only runs while the CPU is awake. The heartbeat is a listener on the periodic wake. The link stays compiled out until `CONFIG_BT_ENABLED`.
-- [ ] **Charge beep.** `CHARGE_BEEP` is `GPIO_NUM_NC` and the status pins are not routed. A listener is the firmware half. It waits on the board spin. Do not pretend the pin exists.
+- [x] **LoRa send.** `yap_send` queues. The periodic listener arms one piece with `lora1262_send_arm` and does not spin. `DIO1` is a wake source only while a piece is in flight.
+- [x] **LoRa receive.** The same kick calls `yap_poll` once.
+- [x] **Notifications.** `notification_process` fires a stored note that asked to run during sleep, and beeps if it asked. Alarm and timer writes go to the ULP RTC fields when those symbols are linked.
+- [x] **Buzzer.** That beep is `audio_tone`. It does not block.
+- [x] **Heart rate.** One `max30102_wake_sample` on the periodic wake, skipped while a live session is running. The LED is shut down after the drain.
+- [x] **Shake.** Logs the motion sample and beeps if it is moving. Does not resume an app.
+- [x] **BLE heartbeat.** `ble_link_heartbeat` on the periodic wake. No-op while BT is compiled out.
+- [x] **Charge beep.** The listener is in. `CHARGE_BEEP` is `GPIO_NUM_NC`, so it logs once and does nothing.
 
 ## Not a listen
 
