@@ -106,8 +106,7 @@ wake_check_t boot_check_why_awake(void)
     extern uint8_t ulp_wake_reason   __attribute__((weak));
     extern uint8_t ulp_force_tag     __attribute__((weak));
     if (&ulp_force_tag && ulp_force_tag) {
-        if (ulp_force_tag & 0x10) w.reasons |= WAKE_MSG_SHAKE;
-        if (ulp_force_tag & 0x20) w.reasons |= WAKE_MSG_FORCE;
+        w.reasons |= ulp_force_tag;
         w.force_wake = true;
     }
 
@@ -116,11 +115,7 @@ wake_check_t boot_check_why_awake(void)
         w.force_wake = true;
         if (&ulp_wake_reason) {
             w.ulp_raw = ulp_wake_reason;
-            if (ulp_wake_reason & 0x02) w.reasons |= WAKE_MSG_ALARM;
-            if (ulp_wake_reason & 0x04) w.reasons |= WAKE_MSG_TIMER;
-            if (ulp_wake_reason & 0x01) w.reasons |= WAKE_MSG_PERIODIC;
-            if (ulp_wake_reason & 0x10) w.reasons |= WAKE_MSG_SHAKE;
-            if (ulp_wake_reason & 0x20) w.reasons |= WAKE_MSG_FORCE;
+            w.reasons |= ulp_wake_reason;
         }
     }
 

@@ -1,4 +1,5 @@
 #include "bma400_driver.h"
+#include "ulp/wake_bits.h"
 #include "esp_log.h"
 #include "esp_sleep.h"
 #include "freertos/FreeRTOS.h"
@@ -269,11 +270,10 @@ void bma400_tag_shake_wake(void)
     extern uint8_t ulp_wake_main_now __attribute__((weak));
 
     if (&ulp_force_tag) {
-        ulp_force_tag |= (1u << 4);   // ULP_WAKE_SHAKE
-        ulp_force_tag |= (1u << 5);   // ULP_WAKE_FORCE
+        ulp_force_tag |= WAKE_MSG_SHAKE | WAKE_MSG_FORCE;
     }
     if (&ulp_wake_reason) {
-        ulp_wake_reason |= (1u << 4) | (1u << 5);
+        ulp_wake_reason |= WAKE_MSG_SHAKE | WAKE_MSG_FORCE;
     }
     if (&ulp_wake_main_now) {
         ulp_wake_main_now = 1;

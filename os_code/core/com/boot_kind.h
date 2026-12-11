@@ -1,8 +1,6 @@
 #pragma once
-/* Why this boot happened. Periodic stays under the state machine.
-   A periodic deep wake samples and sleeps again. It does not restore apps.
-   Light sleep never reaches here as a reset. The return path uses the
-   same enum so the two stays are one switch. */
+/* Depth of this boot, not a reason. The reason is wake_reason_t in
+   ulp/wake_bits.h, which is also what the ULP writes into its RTC byte. */
 #include "boot_mode_select.h"
 #include <stdbool.h>
 

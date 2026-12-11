@@ -4,6 +4,7 @@
 // Chosen role is written to NVS so boot_role_resolve() picks it up.
 
 #include "os_code/core/com/boot_role.hpp"
+#include "ulp/wake_bits.h"
 #include "esp_err.h"
 #include <stdbool.h>
 
@@ -11,32 +12,9 @@
 extern "C" {
 #endif
 
-// Primary wake reason. One value; the bitmask below can still carry extras.
-typedef enum {
-    WAKE_REASON_UNKNOWN = 0,
-    WAKE_REASON_BUTTON_PUSH,       // menu / encoder switch
-    WAKE_REASON_SENSOR_PING,       // BMA400 shake / sensor INT
-    WAKE_REASON_GENERIC_INTERRUPT, // GPIO / EXT0 / EXT1, source not classified
-    WAKE_REASON_POWER_RESTORED,    // brownout recovery / power-on after loss
-    WAKE_REASON_TIMER,             // ESP timer or ULP timer
-    WAKE_REASON_ALARM,             // ULP alarm
-    WAKE_REASON_PERIODIC,          // ULP periodic tick
-    WAKE_REASON_ULP,               // ULP woke us, reason not further classified
-    WAKE_REASON_FORCE,             // explicit force-wake tag
-    WAKE_REASON_COUNT
-} wake_reason_t;
-
-// Bitmask reasons (ULP + local). Several can be set at once.
-#define WAKE_MSG_NONE       0
-#define WAKE_MSG_ULP        (1u << 0)
-#define WAKE_MSG_ALARM      (1u << 1)
-#define WAKE_MSG_TIMER      (1u << 2)
-#define WAKE_MSG_PERIODIC   (1u << 3)
-#define WAKE_MSG_GPIO       (1u << 4)
-#define WAKE_MSG_SHAKE      (1u << 5)
-#define WAKE_MSG_FORCE      (1u << 6)  // something requested a forced wake
-#define WAKE_MSG_BUTTON     (1u << 7)
-#define WAKE_MSG_POWER      (1u << 8)
+// wake_reason_t and WAKE_MSG_* live in ulp/wake_bits.h.
+// The ULP writes those bits into its RTC byte. This struct is that byte
+// plus the one primary the boot path acts on.
 
 typedef struct {
     wake_reason_t primary;     // single best reason (enum above)

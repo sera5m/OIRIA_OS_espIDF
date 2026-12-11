@@ -3,6 +3,7 @@
 #include "esp_attr.h"
 #include <stdbool.h>
 #include "ulp_riscv.h"
+#include "wake_bits.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -20,12 +21,13 @@ extern RTC_DATA_ATTR uint8_t minute;
 extern RTC_DATA_ATTR bool    wake_main_now;
 extern RTC_DATA_ATTR uint8_t wake_reason;
 
-#define ULP_WAKE_PERIODIC   (1u << 0)
-#define ULP_WAKE_ALARM      (1u << 1)
-#define ULP_WAKE_TIMER      (1u << 2)
-#define ULP_WAKE_MANUAL     (1u << 3)
-#define ULP_WAKE_SHAKE      (1u << 4)   // BMA400 INT1 force-wake tag
-#define ULP_WAKE_FORCE      (1u << 5)   // generic force-wake tag
+/* Same bits as WAKE_MSG_*. Names kept so the ULP source stays readable. */
+#define ULP_WAKE_PERIODIC   WAKE_MSG_PERIODIC
+#define ULP_WAKE_ALARM      WAKE_MSG_ALARM
+#define ULP_WAKE_TIMER      WAKE_MSG_TIMER
+#define ULP_WAKE_MANUAL     WAKE_MSG_FORCE
+#define ULP_WAKE_SHAKE      WAKE_MSG_SHAKE
+#define ULP_WAKE_FORCE      WAKE_MSG_FORCE
 
 // Main CPU (or BMA path) sets this; ULP ORs it into wake_reason on next tick.
 extern RTC_DATA_ATTR uint8_t force_tag;
