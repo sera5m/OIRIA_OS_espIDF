@@ -32,9 +32,12 @@ void boot_clear_hibernate(void);
 boot_kind_t boot_classify(int from_light, const wake_check_t* w, int button_held);
 int boot_button_held(void);
 
-/* Reset path. Periodic deep does not return: it arms the ULP and the
-   timer and enters deep sleep again. Cold and normal deep return. */
-boot_kind_t boot_take_reset(void);
+/* The switch under the state machine.
+   Periodic deep samples and deep-sleeps again. It does not return.
+   Periodic light runs listeners only, unless the button is held.
+   Normal deep and cold return so the caller can enter dplbs.
+   Normal light dispatches apps and returns. */
+boot_kind_t boot_on_wake(int from_light);
 
 /* 1 only after a normal deep boot that was marked hibernate. */
 int boot_wants_restore(void);

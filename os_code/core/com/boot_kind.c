@@ -1,9 +1,14 @@
 #include "boot_kind.h"
+#include "wake_sub.h"
+#include "idle.h"
 #include "esp_attr.h"
 #include "esp_log.h"
 #include "esp_sleep.h"
 #include "driver/gpio.h"
 #include "hardware/wiring/wiring.h"
+#include "hardware/drivers/devices_i2c/i2c_bus.h"
+#include "hardware/drivers/accel/bma400_driver.h"
+#include "hardware/drivers/heartMonitor/heartrate_sensor.h"
 #include <string.h>
 
 static const char* TAG = "boot_kind";
@@ -93,18 +98,59 @@ boot_kind_t boot_classify(int from_light, const wake_check_t* w, int held)
     return k;
 }
 
-boot_kind_t boot_take_reset(void)
+static void sensors_once(void)
 {
-    wake_check_t w = boot_check_why_awake();
-    boot_kind_t k = boot_classify(0, &w, boot_button_held());
-    if (k != BOOT_KIND_PERIODIC_DEEP) return k;
-    /* The ULP already ticked. Do not enter dplbs and do not restore apps. */
-    ESP_LOGI(TAG, "periodic deep: back to sleep, state machine not entered");
+    i2c_master_bus_handle_t bus = i2c_bus_get();
+    bma400_dev_t bma;
+    bma400_g_t g;
+    memset(&bma, 0, sizeof(bma));
+    if (!bus) {
+        ESP_LOGW(TAG, "no i2c, sensors skipped");
+        return;
+    }
+    if (bma400_init(&bma, bus, GPIO_NUM_NC, GPIO_NUM_NC) == ESP_OK &&
+        bma400_set_mode(&bma, BMA400_STATE_LOW_POWER) == ESP_OK &&
+        bma400_read_g(&bma, &g) == ESP_OK) {
+        ESP_LOGI(TAG, "accel %.2f %.2f %.2f", g.x_g, g.y_g, g.z_g);
+        bma400_set_mode(&bma, BMA400_STATE_SLEEP);
+    }
+    max30102_wake_sample();
+}
+
+static void sleep_deep_again(void)
+{
     esp_sleep_enable_timer_wakeup(5ULL * 60ULL * 1000000ULL);
 #ifdef CONFIG_ULP_COPROC_ENABLED
     esp_sleep_enable_ulp_wakeup();
 #endif
     esp_deep_sleep_start();
+}
+
+boot_kind_t boot_on_wake(int from_light)
+{
+    wake_check_t w = boot_check_why_awake();
+    int held = boot_button_held();
+    boot_kind_t k = boot_classify(from_light, &w, held);
+    switch (k) {
+        case BOOT_KIND_PERIODIC_DEEP:
+            sensors_once();
+            ESP_LOGI(TAG, "periodic deep: sensors done, state machine not entered");
+            sleep_deep_again();
+            break;
+        case BOOT_KIND_PERIODIC_LIGHT:
+            wake_dispatch_listeners(&w);
+            break;
+        case BOOT_KIND_NORMAL_LIGHT:
+            if (held) {
+                idle_note();
+                wake_request_stay(1);
+            }
+            wake_dispatch(&w);
+            break;
+        case BOOT_KIND_NORMAL_DEEP:
+        case BOOT_KIND_COLD:
+            break;
+    }
     return k;
 }
 

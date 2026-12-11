@@ -63,16 +63,5 @@ void wake_service_return(void)
 
 void wake_after_light(void)
 {
-    wake_check_t w = boot_check_why_awake();
-    int held = boot_button_held();
-    boot_kind_t k = boot_classify(1, &w, held);
-    if (k == BOOT_KIND_PERIODIC_LIGHT && !held) {
-        wake_dispatch_listeners(&w);
-        return;
-    }
-    if (held) {
-        idle_note();
-        wake_request_stay(1);
-    }
-    wake_dispatch(&w);
+    boot_on_wake(1);
 }
