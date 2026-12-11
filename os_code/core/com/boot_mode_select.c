@@ -1,4 +1,5 @@
 #include "boot_mode_select.h"
+#include "boot_kind.h"
 #include "hw_config.h"
 #include "hardware/wiring/wiring.h"
 #include "hardware/drivers/lcd/fb/fb_draw.h"
@@ -252,6 +253,7 @@ bool boot_serial_handle_line(const char *line, boot_role_t *out_role)
         serial_write("  /bootseq setconfvar hwcfg <rescue|default|product>\r\n");
         serial_write("  /bootseq getconfvar hwcfg\r\n");
         serial_write("  /bootseq shutdown\r\n");
+        serial_write("  /bootseq hibernate\r\n");
         serial_write("  /bootseq flash\r\n");
         return false;
     }
@@ -270,6 +272,19 @@ bool boot_serial_handle_line(const char *line, boot_role_t *out_role)
         vTaskDelay(pdMS_TO_TICKS(200));
         esp_deep_sleep_start();
         return true; // never reaches
+    }
+
+    if (strncasecmp(p, "hibernate", 9) == 0) {
+        serial_write("hibernate: apps reopen on the next normal wake\r\n");
+        boot_mark_hibernate();
+        fs_shutdown();
+        vTaskDelay(pdMS_TO_TICKS(200));
+        esp_sleep_enable_timer_wakeup(5ULL * 60ULL * 1000000ULL);
+#ifdef CONFIG_ULP_COPROC_ENABLED
+        esp_sleep_enable_ulp_wakeup();
+#endif
+        esp_deep_sleep_start();
+        return true;
     }
 
     if (strncasecmp(p, "flash", 5) == 0) {

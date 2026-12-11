@@ -30,7 +30,7 @@ Those open items are the old prerequisite list. The order is:
 ### Boot, sleep, power
 
 - [x] Idle policy: menu (no focused app, or the app named menu), 5 minutes without touch or an encoder event, and no stay request. `wake_sleep_if_idle` keeps VDDSDIO on, arms the timer, the ULP, GPIO, and UART0, and refuses if Wi-Fi or BLE is up. `light_sleep_enable` stays off so the compositor is not slept mid-frame. Current is not measured.
-- [ ] `Fboot` stays the toolbox. `dplbs` stays the checklist. Do not split them. Do reconcile the duplicate `boot_role.c`.
+- [x] Hibernate is a deep sleep, not a RAM image. `/bootseq hibernate` sets an RTC flag and the names of the apps that were open. A later normal deep boot, after dplbs finishes, calls `open_app` for those names. A periodic deep wake never enters dplbs and never restores. A periodic light wake runs listeners only, unless the encoder switch is held.
 - [ ] Fuel gauge, charge-status pins, and battery sense are a board spin. See `BOARD_REVISION_TODO.md`. Firmware does not invent the pins.
 
 ### Apps

@@ -8,7 +8,7 @@
 #include <sys/stat.h>
 #include <algorithm>   // for std::clamp, std::max, std::min
 #include "os_code/core/com/boot_role.hpp"
-#include "os_code/core/com/boot_mode_select.h"
+#include "os_code/core/com/boot_kind.h"
 #include "os_code/core/com/device_table.h"
 #include "os_code/core/com/dplbs.h"
 #include "os_code/core/com/ble_link.h"
@@ -486,8 +486,9 @@ extern "C" void app_main(void) {
     // Always start as master (SOLO). Do not honor NVS / headless yet.
     // Early path can override via menu or /bootseq before we demote.
     v_env.headless = false;
-    wake_check_t why = boot_check_why_awake();
-    (void)why;  // later: feed into notification / shared_state
+    if (boot_take_reset() == BOOT_KIND_PERIODIC_DEEP) {
+        /* boot_take_reset does not return on this kind. */
+    }
     boot_role_t early_role = boot_mode_select_if_held();
     ESP_LOGI(TAG, "early (still master until resolve) → %s", boot_role_name(early_role));
 
@@ -515,6 +516,16 @@ extern "C" void app_main(void) {
     bctx.rescue = rescue;
     dplbs_state_t end = dplbs_run(early_role, &bctx);
     ESP_LOGI(TAG, "dplbs finished: %s", dplbs_state_name(end));
+    if (boot_wants_restore()) {
+        int n = boot_app_count();
+        ESP_LOGI(TAG, "hibernate restore, %d app%s", n, n == 1 ? "" : "s");
+        for (int i = 0; i < n; ++i) {
+            const char* name = boot_app_name(i);
+            if (name && name[0])
+                appManager::getInstance().open_app(name);
+        }
+        boot_clear_hibernate();
+    }
 }
 
 
@@ -582,7 +593,7 @@ WindowManager::getInstance().UpdateAll(false, true, true, true);
                 if (n && strcmp(n, "menu") == 0) menu = 1;
             }
             if (menu && idle_ms() >= 5u * 60u * 1000u && wake_sleep_if_idle() == ESP_OK)
-                wake_on_cpu_return();
+                wake_after_light();
         }
 
         } // "so no head?"====================================

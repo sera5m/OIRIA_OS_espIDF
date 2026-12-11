@@ -172,6 +172,7 @@ idf_component_register(
         "../os_code/core/com/dplbs.c"
         "../os_code/core/com/res_table.c"
         "../os_code/core/com/wake_sub.c"
+        "../os_code/core/com/boot_kind.c"
         "../os_code/core/com/wake_services.c"
         "../os_code/core/com/wake_sleep.c"
         "../os_code/core/com/idle.c"

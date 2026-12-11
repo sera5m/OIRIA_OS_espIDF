@@ -162,7 +162,7 @@ int wake_wants_sleep(void)
     return 1;
 }
 
-void wake_dispatch(const wake_check_t* why)
+void wake_dispatch_inner(const wake_check_t* why, int apps)
 {
     int n = 0;
     if (!why) return;
@@ -179,14 +179,26 @@ void wake_dispatch(const wake_check_t* why)
         lsns[i].fn(lsns[i].reason, lsns[i].user);
         n++;
     }
-    for (int i = 0; i < WAKE_SUB_MAX; ++i) {
-        if (!subs[i].used || !matches(subs[i].reason, why)) continue;
-        deliver_once(&subs[i]);
-        n++;
+    if (apps) {
+        for (int i = 0; i < WAKE_SUB_MAX; ++i) {
+            if (!subs[i].used || !matches(subs[i].reason, why)) continue;
+            deliver_once(&subs[i]);
+            n++;
+        }
     }
     if (!n) {
         ESP_LOGI(TAG, "%s, no subscriber", wake_reason_name(why->primary));
     }
+}
+
+void wake_dispatch(const wake_check_t* why)
+{
+    wake_dispatch_inner(why, 1);
+}
+
+void wake_dispatch_listeners(const wake_check_t* why)
+{
+    wake_dispatch_inner(why, 0);
 }
 
 wake_check_t wake_last(void)

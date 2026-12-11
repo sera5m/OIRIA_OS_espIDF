@@ -1,5 +1,6 @@
 #include "wake_sub.h"
 #include "idle.h"
+#include "boot_kind.h"
 #include "os_code/core/com/ble_link.h"
 #include "esp_sleep.h"
 #include "esp_log.h"
@@ -58,4 +59,20 @@ void wake_service_return(void)
 {
     wake_on_cpu_return();
     wake_sleep_if_idle();
+}
+
+void wake_after_light(void)
+{
+    wake_check_t w = boot_check_why_awake();
+    int held = boot_button_held();
+    boot_kind_t k = boot_classify(1, &w, held);
+    if (k == BOOT_KIND_PERIODIC_LIGHT && !held) {
+        wake_dispatch_listeners(&w);
+        return;
+    }
+    if (held) {
+        idle_note();
+        wake_request_stay(1);
+    }
+    wake_dispatch(&w);
 }

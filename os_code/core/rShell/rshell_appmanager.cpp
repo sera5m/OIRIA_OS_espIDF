@@ -11,6 +11,7 @@
 #include "os_code/core/com/remote_cmds.h"
 #include "os_code/core/com/res_table.h"
 #include "os_code/core/com/wake_sub.h"
+#include "os_code/core/com/boot_kind.h"
 //#include "os_code/middle_layer/input/input_handler.hpp" 
 #include "os_code/middle_layer/input/hid_t.h"
 
@@ -140,6 +141,7 @@ OpenAppResult appManager::open_app(const std::string& name) {
     // If already running, focus it
     if (auto existing = get_app(name)) {
         set_focused_app(existing);
+        boot_note_app(name.c_str());
         return {AppOpStatus::Ok, existing};
     }
 
@@ -175,6 +177,7 @@ OpenAppResult appManager::open_app(const std::string& name) {
     running_apps[name] = app;
     apps.push_back(app);
     set_focused_app(app);
+    boot_note_app(name.c_str());
 
     ESP_LOGI(TAG, "App launched: %s", name.c_str());
     return {AppOpStatus::Ok, app};
@@ -206,6 +209,7 @@ void appManager::cleanup_old_app(std::shared_ptr<AppBase> old_app) {
     }
     res_release_app(old_app->get_app_name());
     wake_unsubscribe(old_app->get_app_name());
+    boot_forget_app(old_app->get_app_name());
 
     ESP_LOGI(TAG, "Cleaned up old app: %s", old_app->get_app_name());
 }
