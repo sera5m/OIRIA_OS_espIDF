@@ -486,9 +486,7 @@ extern "C" void app_main(void) {
     // Always start as master (SOLO). Do not honor NVS / headless yet.
     // Early path can override via menu or /bootseq before we demote.
     v_env.headless = false;
-    if (boot_on_wake(0) == BOOT_KIND_PERIODIC_DEEP) {
-        /* periodic deep does not return. */
-    }
+    boot_on_wake(0);
     boot_role_t early_role = boot_mode_select_if_held();
     ESP_LOGI(TAG, "early (still master until resolve) → %s", boot_role_name(early_role));
 

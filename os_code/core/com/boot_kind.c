@@ -19,7 +19,8 @@ static const char* TAG = "boot_kind";
 static RTC_DATA_ATTR uint8_t s_hibernate;
 static RTC_DATA_ATTR uint8_t s_n;
 static RTC_DATA_ATTR char s_names[BOOT_APPS][BOOT_NAME];
-static boot_kind_t s_last = BOOT_KIND_COLD;
+static wake_reason_t s_reason = WAKE_REASON_UNKNOWN;
+static int s_from_light;
 
 int boot_button_held(void)
 {
@@ -43,17 +44,6 @@ static int is_periodic(const wake_check_t* w)
         w->primary == WAKE_REASON_ULP)
         return 1;
     return (w->reasons & (WAKE_MSG_PERIODIC | WAKE_MSG_TIMER | WAKE_MSG_ULP)) != 0;
-}
-
-const char* boot_kind_name(boot_kind_t k)
-{
-    switch (k) {
-        case BOOT_KIND_PERIODIC_DEEP:  return "periodic-deep";
-        case BOOT_KIND_PERIODIC_LIGHT: return "periodic-light";
-        case BOOT_KIND_NORMAL_DEEP:    return "normal-deep";
-        case BOOT_KIND_NORMAL_LIGHT:   return "normal-light";
-        default:                       return "cold";
-    }
 }
 
 void boot_note_app(const char* name)
@@ -83,21 +73,6 @@ void boot_forget_app(const char* name)
 void boot_mark_hibernate(void) { s_hibernate = 1; }
 void boot_clear_hibernate(void) { s_hibernate = 0; }
 
-boot_kind_t boot_classify(int from_light, const wake_check_t* w, int held)
-{
-    int periodic = is_periodic(w) && !held;
-    boot_kind_t k;
-    if (from_light)
-        k = periodic ? BOOT_KIND_PERIODIC_LIGHT : BOOT_KIND_NORMAL_LIGHT;
-    else if (!w || w->primary == WAKE_REASON_UNKNOWN)
-        k = BOOT_KIND_COLD;
-    else
-        k = periodic ? BOOT_KIND_PERIODIC_DEEP : BOOT_KIND_NORMAL_DEEP;
-    s_last = k;
-    ESP_LOGI(TAG, "%s hibernate=%d apps=%u", boot_kind_name(k), s_hibernate, s_n);
-    return k;
-}
-
 static void sensors_once(void)
 {
     i2c_master_bus_handle_t bus = i2c_bus_get();
@@ -126,37 +101,39 @@ static void sleep_deep_again(void)
     esp_deep_sleep_start();
 }
 
-boot_kind_t boot_on_wake(int from_light)
+wake_reason_t boot_on_wake(int from_light)
 {
     wake_check_t w = boot_check_why_awake();
     int held = boot_button_held();
-    boot_kind_t k = boot_classify(from_light, &w, held);
-    switch (k) {
-        case BOOT_KIND_PERIODIC_DEEP:
-            sensors_once();
-            ESP_LOGI(TAG, "periodic deep: sensors done, state machine not entered");
-            sleep_deep_again();
-            break;
-        case BOOT_KIND_PERIODIC_LIGHT:
-            wake_dispatch_listeners(&w);
-            break;
-        case BOOT_KIND_NORMAL_LIGHT:
-            if (held) {
-                idle_note();
-                wake_request_stay(1);
-            }
-            wake_dispatch(&w);
-            break;
-        case BOOT_KIND_NORMAL_DEEP:
-        case BOOT_KIND_COLD:
-            break;
+    int periodic = is_periodic(&w) && !held;
+    s_from_light = from_light;
+    s_reason = held && periodic ? WAKE_REASON_BUTTON_PUSH : w.primary;
+    ESP_LOGI(TAG, "%s %s hibernate=%d apps=%u",
+             wake_reason_name(s_reason), from_light ? "light" : "reset",
+             s_hibernate, s_n);
+    if (!from_light && periodic) {
+        sensors_once();
+        ESP_LOGI(TAG, "periodic: sensors done, state machine not entered");
+        sleep_deep_again();
+    } else if (from_light && periodic) {
+        wake_dispatch_listeners(&w);
+    } else if (from_light) {
+        if (held) {
+            idle_note();
+            wake_request_stay(1);
+        }
+        wake_dispatch(&w);
     }
-    return k;
+    return s_reason;
 }
 
 int boot_wants_restore(void)
 {
-    return s_last == BOOT_KIND_NORMAL_DEEP && s_hibernate;
+    if (s_from_light || s_hibernate == 0) return 0;
+    if (s_reason == WAKE_REASON_UNKNOWN || s_reason == WAKE_REASON_PERIODIC ||
+        s_reason == WAKE_REASON_TIMER || s_reason == WAKE_REASON_ULP)
+        return 0;
+    return 1;
 }
 
 int boot_app_count(void) { return s_n; }

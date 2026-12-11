@@ -47,7 +47,7 @@ Dispatch and state machines
     ISRs: mark them IRAM_ATTR, never block in them, and hand work off to tasks through queues or notifications.
     Concurrency: every piece of shared state has one owning task, and everything else gets to it through a queue or mutex. No unowned globals.
     Errors: return esp_err_t or a subsystem error enum. ESP_ERROR_CHECK only during boot. No silent failures.
-    One ESP_LOG tag per subsystem.
+    One type for one fact. Do not add a second enum that means the same thing as one that already exists.
 
 
 
