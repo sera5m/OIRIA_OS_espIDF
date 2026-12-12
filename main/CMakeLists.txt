@@ -288,18 +288,20 @@ if(CONFIG_ULP_COPROC_ENABLED)
     ulp_embed_binary(${ulp_app_name} "${ulp_sources}" "${ulp_exp_dep_srcs}")
 endif()
 
-# Regenerate the immutable hardware registration table from hardware/hrs/hrs_*.h
-# before the component compiles. Output lands in the boot directory.
+# Regenerate the immutable hardware registration table from hrs_*.h anywhere
+# under hardware/ or components/ before the component compiles. The target
+# always runs (no OUTPUT), so a new or edited hrs_*.h in any subfolder is
+# picked up without reconfiguring. The script rewrites the outputs only when
+# their contents change, so an unchanged registry does not rebuild.
 set(HW_REG_SCRIPT "${CMAKE_CURRENT_LIST_DIR}/../scripts/gen_hw_regtable.py")
 set(HW_REG_OUT    "${CMAKE_CURRENT_LIST_DIR}/../os_code/core/com/hardware_auto_regtable.c")
-file(GLOB HW_REG_INPUTS "${CMAKE_CURRENT_LIST_DIR}/../hardware/hrs/hrs_*.h")
-add_custom_command(
-    OUTPUT ${HW_REG_OUT}
+add_custom_target(hw_regtable
     COMMAND python3 ${HW_REG_SCRIPT}
-    DEPENDS ${HW_REG_SCRIPT} ${HW_REG_INPUTS}
+    BYPRODUCTS ${HW_REG_OUT}
     COMMENT "Regenerating hardware_auto_regtable from hrs_*.h"
     VERBATIM
 )
+add_dependencies(${COMPONENT_LIB} hw_regtable)
 
 target_compile_definitions(${COMPONENT_LIB} PRIVATE
     CONFIG_USE_DEFAULT_CFG=1

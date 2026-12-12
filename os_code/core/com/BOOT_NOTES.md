@@ -118,8 +118,8 @@ S_BOOT_REASON now:
 ## Hardware registration (compile-time)
 
 - `hardware/hrs/hrs_<device>.h` — one HRS_ENTRY per peripheral. Immutable description.
-- `scripts/gen_hw_regtable.py` — scans hrs_*.h, writes `os_code/core/com/hardware_auto_regtable.{h,c}`.
-- Regenerated every build (run the script; CMake lists the generated .c).
+- `scripts/gen_hw_regtable.py` — scans `hrs_*.h` recursively under `hardware/` and `components/` (skipping `hrs_common.h` and directories starting with `_deprecated`, `build`, or `.`), in relative-path order, and writes `os_code/core/com/hardware_auto_regtable.{h,c}`. A drop-in driver can keep its `hrs_<name>.h` next to its code. Two entries with the same device name are an error that names both files.
+- Regenerated every build: the CMake target `hw_regtable` always runs the script, and the script only rewrites the outputs when they change, so an unchanged registry does not rebuild.
 - Immutable: g_hw_auto_registry (const).
 - Mutable: g_device_table (runtime status, filled by device_table_boot).
 - Probes are weak stubs returning NOT_FOUND until a driver provides a real probe.
