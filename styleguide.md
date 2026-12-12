@@ -81,9 +81,7 @@ subfolder explanation and library:
 - `hardware/docs`: the firmware BOM, `components_bom.csv`
 - `hardware/hrs`: hardware registration macros; `gen_hw_regtable.py` builds the boot table from them
 - `hardware/wiring`: ESP32-S3 pin map and bus assignments, in `wiring.h`
-- `device_info/ESP32_Smartwatch_final`: design notes, an older copy of the BOM, datasheets, and the KiCad project
-- `device_info/.../datasheets`: PDFs for the DS3231, IST8310, LoRa1262, BMA400, MAX30102, and the displays
-- `device_info/.../esp32smart`: KiCad schematic, PCB, gerbers, custom footprints, and BOMs
+- The KiCad project, gerbers, custom footprints, datasheets, and BOMs live in [sera5m/OIRIA_board](https://github.com/sera5m/OIRIA_board), not in this repo.
 - `device_info/wiki_ulp`: a written guide to the sss/ULP shared-state API
 
 **Drivers** (`hardware/drivers/`)

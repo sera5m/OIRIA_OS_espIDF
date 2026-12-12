@@ -1,6 +1,6 @@
 # Board revision TODO
 
-Reviewed from `device_info/ESP32_Smartwatch_final/esp32smart/esp32smart.kicad_sch` (and the same folder's `bom.csv` / `esp32smart.csv` where noted), plus firmware `hardware/wiring/wiring.h`. Items below are things a respin should fix so the firmware can actually do the corresponding job. Single-point touch is fine by design and is not a todo.
+Reviewed from the board repo [sera5m/OIRIA_board](https://github.com/sera5m/OIRIA_board) (`esp32smart/esp32smart.kicad_sch`, and that folder's `bom.csv` / `esp32smart.csv` where noted), plus firmware `hardware/wiring/wiring.h`. Items below are things a respin should fix so the firmware can actually do the corresponding job. Single-point touch is fine by design and is not a todo.
 
 `wiring.h` and the older BOM CSVs do not match this schematic (different refdes, and many GPIOs). Treat the schematic as the board truth; update firmware after the respin.
 
