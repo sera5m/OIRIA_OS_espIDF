@@ -102,6 +102,42 @@ Spec for the artifact:
 - `app.json`: name, version, capabilities (`sd`, `gpio`, `wireless`, `wake`), entry symbol.
 - The builder refuses to emit an ELF that imports a symbol not in the list.
 
+### App requirements and component versions (note, 2026-12-13)
+
+`app.json`, and the ORP header for ORP apps, state three separate things. The loader checks each one before start. A missing or denied item means not started, with a message.
+
+1. **Capabilities** (`sd`, `gpio`, `wireless`, `wake`). What the app is allowed to touch. Checked against the resource table and enforced at the claim door. A capability the app did not declare is refused when it asks.
+2. **Required hardware** (`bma400`, `lora1262`, ...). Physical devices that must be present in `g_device_table`. Names match the `HRS_ENTRY` name and the `ORP_HW_*` name. A required device that is absent means not started. An optional device that is absent is the app's problem, not the loader's.
+3. **Required components and versions** (`window_env`, `fb_text`, `yap`, ...). OS APIs the app calls, each with a minimum `major.minor` ABI version.
+
+**Component version table (compile-time).** Same drop-in pattern as `HRS_ENTRY`. Each OS component declares `COMP_ENTRY(name, major, minor, status)` in its own header, with status `active` or `deprecated`. A generator collects them into one compile-time table, the way `gen_hw_regtable.py` builds the hardware registry.
+
+**Loader rule and deprecation path.**
+
+- `major` must match exactly. A different major is a breaking ABI change.
+- OS `minor` must be `>=` the required `minor`.
+- Bumping `minor` adds features, or marks old APIs deprecated. The loader logs a deprecation warning and the app still runs.
+- Bumping `major` removes the deprecated APIs. An app built for the old major is refused with a version mismatch message. It does not crash.
+
+**Builder tie-in (off device).** The component version table is exported next to the host symbol list. The ELF builder checks the app's required component versions at build time, and the loader checks them again at load time.
+
+Example `app.json`:
+
+```json
+{
+  "name": "signal_tool",
+  "version": "0.3.0",
+  "entry": "app_main",
+  "capabilities": ["sd", "gpio"],
+  "hardware": ["bma400", "lora1262"],
+  "components": {
+    "window_env": "1.2",
+    "fb_text": "1.0",
+    "yap": "2.1"
+  }
+}
+```
+
 ### Done when
 
 You copy `app.elf` and `app.json` to `/sdcard/apps/<name>/`, pick it on the device, and it draws a window. A bad file returns to the menu. Removing the directory removes the app.
