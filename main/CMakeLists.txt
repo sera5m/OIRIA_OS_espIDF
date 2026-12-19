@@ -167,6 +167,7 @@ idf_component_register(
         "../os_code/core/rShell/streams/rshell_streamdefs.c"
         "../os_code/core/rShell/streams/rshell_pump.cpp"
         "../os_code/core/com/boot_role.c"
+        "../os_code/core/com/os_conf.c"
         "../os_code/core/com/device_table.c"
         "../os_code/core/com/hw_config.c"
         "../os_code/core/com/dplbs.c"

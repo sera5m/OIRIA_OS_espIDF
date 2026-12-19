@@ -101,11 +101,17 @@ Other capabilities present:
 - No capability removed. Every former call is still invoked from a state or from the early path.
 - Per-role sequences and conf fallback are noted as next. SOLO sequence is the default.
 
-## Order change (role resolve)
+## Order
 
-Role resolve moved to immediately after table check.
-Medium, heavy, and optional now run with a resolved role.
-Rescue still skips app start inside ROLE_RESOLVE.
+Medium (card mount, `os.conf`, power) runs before the screen and before role resolve. The role is then:
+
+1. menu or `/bootseq` this boot
+2. `bootRole` in the file that loaded
+3. `headless = true` in that file
+4. NVS, only if the file named no role
+5. solo
+
+Puppet skips the screen and the heavy stage. Rescue still skips app start inside role resolve. A periodic deep wake never enters this sequence.
 
 ## Boot reason expansion
 

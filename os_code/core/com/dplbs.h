@@ -4,12 +4,15 @@
  * Ordered state machine. Merges serial rescue, time, ULP, boot reason,
  * device table, and the existing stage functions. Does not remove capabilities.
  *
- * Sequence (default SOLO):
+ * Sequence:
  *   DEBUG_TERM → TIME → ULP → BOOT_REASON → EMERGENCY_EXIT →
- *   LIGHT_HW → SCREEN → TABLE_CHECK → ROLE_RESOLVE →
- *   MEDIUM_HW → HEAVY_HW → OPTIONAL
+ *   LIGHT_HW → MEDIUM_HW (card + os.conf) →
+ *   then, once the role is known:
+ *   SCREEN (unless puppet) → TABLE_CHECK → ROLE_RESOLVE →
+ *   HEAVY_HW (unless puppet) → OPTIONAL
  *
- * Per-role sequences can skip or reorder. Runner consults device table.
+ * The menu or /bootseq can pick the role before this runs. Otherwise
+ * the loaded os.conf does.
  */
 #pragma once
 #include <stdint.h>

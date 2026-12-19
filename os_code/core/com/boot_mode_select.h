@@ -38,6 +38,10 @@ bool boot_menu_button_held(void);
 // Returns the role that should be used this boot (SOLO if nothing chosen).
 boot_role_t boot_mode_select_if_held(void);
 
+/* 1 if the menu or /bootseq picked a role this boot. That pick beats os.conf. */
+int boot_role_was_chosen(void);
+boot_role_t boot_role_chosen(void);
+
 // Process one line of the early serial protocol (no leading whitespace).
 // Returns true if the command requested an immediate role change / exit.
 // Same text can later be fed to rshell.

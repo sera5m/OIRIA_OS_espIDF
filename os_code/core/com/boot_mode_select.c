@@ -212,6 +212,12 @@ static boot_role_t role_from_name(const char *name)
     return (boot_role_t)0xFF;
 }
 
+static int s_role_chosen;
+static boot_role_t s_role_chosen_val = BOOT_ROLE_SOLO;
+
+int boot_role_was_chosen(void) { return s_role_chosen; }
+boot_role_t boot_role_chosen(void) { return s_role_chosen_val; }
+
 static void commit_role_nvs(boot_role_t role)
 {
     nvs_handle_t h;
@@ -220,6 +226,14 @@ static void commit_role_nvs(boot_role_t role)
     nvs_commit(h);
     nvs_close(h);
     ESP_LOGI(TAG, "NVS boot_role = %s", boot_role_name(role));
+}
+
+/* A menu click, a menu timeout, or /bootseq setconfvar. Beats the file. */
+static void choose_role(boot_role_t role)
+{
+    s_role_chosen = 1;
+    s_role_chosen_val = role;
+    commit_role_nvs(role);
 }
 
 // Returns true if the command wants the early path to exit with *out_role.
@@ -284,7 +298,7 @@ bool boot_serial_handle_line(const char *line, boot_role_t *out_role)
 
     if (strncasecmp(p, "flash", 5) == 0) {
         serial_write("firmware flash: connect USB or another unit, then reboot\r\n");
-        commit_role_nvs(BOOT_ROLE_SOLO);
+        choose_role(BOOT_ROLE_SOLO);
         if (out_role) *out_role = BOOT_ROLE_SOLO;
         return true;
     }
@@ -327,7 +341,7 @@ bool boot_serial_handle_line(const char *line, boot_role_t *out_role)
                 serial_write("err: bad mode (default|collaborative|helper)\r\n");
                 return false;
             }
-            commit_role_nvs(r);
+            choose_role(r);
             char buf[64];
             snprintf(buf, sizeof(buf), "ok mode=%s\r\n", boot_role_name(r));
             serial_write(buf);
@@ -544,10 +558,10 @@ boot_role_t boot_mode_select_if_held(void)
             mode_text(MODE_TEXT_X, 130, "connect USB or another unit", 0x001F, 1);
             refreshScreen();
             serial_write("firmware flash: connect USB or another unit\r\n");
-            commit_role_nvs(BOOT_ROLE_SOLO);
+            choose_role(BOOT_ROLE_SOLO);
             return BOOT_ROLE_SOLO;
         default:
-            commit_role_nvs(modes[chosen].role);
+            choose_role(modes[chosen].role);
             return modes[chosen].role;
     }
     return BOOT_ROLE_SOLO;

@@ -1,5 +1,7 @@
 #include "dplbs.h"
 #include "wake_sub.h"
+#include "os_conf.h"
+#include "boot_role.hpp"
 #include "motion_svc.h"
 #include "ds3231.h"
 #include <stdio.h>
@@ -20,8 +22,6 @@ extern esp_err_t stage_3_spi_set(bool enable);
 extern esp_err_t stage_3_sd_mount(void);
 extern esp_err_t load_ulp(void);
 extern void      startInputTask(void);
-extern void      os_conf_load(const char* path);
-extern void      os_conf_apply_power(void);
 extern void      notification_system_init(void);
 extern void      wake_services_init(void);
 extern void      hr_metrics_init(void);
@@ -56,54 +56,36 @@ const char* dplbs_state_name(dplbs_state_t s) {
     }
 }
 
-/* Default SOLO sequence. Other roles can use a shorter list later. */
-static const dplbs_state_t seq_solo[] = {
+/* Card and os.conf before the screen and before apps. The role is not
+   known until the file has been read, unless the menu or /bootseq
+   already chose one. */
+static const dplbs_state_t seq_prefix[] = {
     DPLBS_S_DEBUG_TERM,
     DPLBS_S_TIME,
     DPLBS_S_ULP,
     DPLBS_S_BOOT_REASON,
     DPLBS_S_EMERGENCY_EXIT,
     DPLBS_S_LIGHT_HW,
+    DPLBS_S_MEDIUM_HW,
+};
+static const int seq_prefix_n = sizeof(seq_prefix) / sizeof(seq_prefix[0]);
+
+static const dplbs_state_t seq_panel[] = {
     DPLBS_S_SCREEN,
     DPLBS_S_TABLE_CHECK,
     DPLBS_S_ROLE_RESOLVE,
-    DPLBS_S_MEDIUM_HW,
     DPLBS_S_HEAVY_HW,
     DPLBS_S_OPTIONAL,
 };
-static const int seq_solo_n = sizeof(seq_solo) / sizeof(seq_solo[0]);
+static const int seq_panel_n = sizeof(seq_panel) / sizeof(seq_panel[0]);
 
-/* TYRANT: same early path, collective link matters; screen still wanted. */
-static const dplbs_state_t seq_tyrant[] = {
-    DPLBS_S_DEBUG_TERM,
-    DPLBS_S_TIME,
-    DPLBS_S_ULP,
-    DPLBS_S_BOOT_REASON,
-    DPLBS_S_EMERGENCY_EXIT,
-    DPLBS_S_LIGHT_HW,
-    DPLBS_S_SCREEN,
+/* PUPPET: no panel, no HR/BLE. Table check and app start still run. */
+static const dplbs_state_t seq_headless[] = {
     DPLBS_S_TABLE_CHECK,
     DPLBS_S_ROLE_RESOLVE,
-    DPLBS_S_MEDIUM_HW,
-    DPLBS_S_HEAVY_HW,
     DPLBS_S_OPTIONAL,
 };
-static const int seq_tyrant_n = sizeof(seq_tyrant) / sizeof(seq_tyrant[0]);
-
-/* PUPPET: headless. Skip screen. Table check still runs. */
-static const dplbs_state_t seq_puppet[] = {
-    DPLBS_S_DEBUG_TERM,
-    DPLBS_S_TIME,
-    DPLBS_S_ULP,
-    DPLBS_S_BOOT_REASON,
-    DPLBS_S_EMERGENCY_EXIT,
-    DPLBS_S_LIGHT_HW,
-    DPLBS_S_TABLE_CHECK,
-    DPLBS_S_ROLE_RESOLVE,
-    DPLBS_S_MEDIUM_HW,
-    DPLBS_S_OPTIONAL,
-};
-static const int seq_puppet_n = sizeof(seq_puppet) / sizeof(seq_puppet[0]);
+static const int seq_headless_n = sizeof(seq_headless) / sizeof(seq_headless[0]);
 
 static void run_state(dplbs_state_t s, dplbs_ctx_t* ctx) {
     ESP_LOGI(TAG, "state %s", dplbs_state_name(s));
@@ -268,21 +250,30 @@ static void run_state(dplbs_state_t s, dplbs_ctx_t* ctx) {
 }
 
 dplbs_state_t dplbs_run(boot_role_t role, dplbs_ctx_t* ctx) {
+    const dplbs_state_t* tail;
+    int ntail;
+    int i;
     if (!ctx) return DPLBS_S_DONE;
     ctx->early_role = role;
 
-    const dplbs_state_t* seq = seq_solo;
-    int n = seq_solo_n;
-    if (role == BOOT_ROLE_TYRANT) { seq = seq_tyrant; n = seq_tyrant_n; }
-    else if (role == BOOT_ROLE_PUPPET) { seq = seq_puppet; n = seq_puppet_n; }
+    for (i = 0; i < seq_prefix_n; ++i) {
+        ctx->state = seq_prefix[i];
+        run_state(seq_prefix[i], ctx);
+    }
 
-    for (int i = 0; i < n; ++i) {
-        dplbs_state_t s = seq[i];
-        ctx->state = s;
-        run_state(s, ctx);
-        if (ctx->rescue && s == DPLBS_S_EMERGENCY_EXIT) {
-            /* Continue so table and medium can still log, but role resolve will skip apps. */
-        }
+    /* File is loaded. This is the role the rest of the boot uses. */
+    role = boot_role_resolve();
+    ctx->early_role = role;
+    if (boot_has_display(role)) {
+        tail = seq_panel;
+        ntail = seq_panel_n;
+    } else {
+        tail = seq_headless;
+        ntail = seq_headless_n;
+    }
+    for (i = 0; i < ntail; ++i) {
+        ctx->state = tail[i];
+        run_state(tail[i], ctx);
     }
     ctx->state = ctx->rescue ? DPLBS_S_RESCUE : DPLBS_S_DONE;
     return ctx->state;

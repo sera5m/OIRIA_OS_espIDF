@@ -13,12 +13,13 @@
 //
 //   BOOT_ROLE_SOLO    – classic single-chip: local apps + local LCD (default).
 //
-// Selection (first match wins):
+// Selection, first match, after os.conf has been loaded:
 //   1) Kconfig / compile flag  CONFIG_RS_BOOT_ROLE
-//   2) GPIO strap at boot (optional)
-//   3) NVS key "boot_role"
-//   4) v_env.headless == true  → PUPPET
-//   5) else SOLO
+//   2) menu hold or /bootseq this boot
+//   3) bootRole in the loaded os.conf
+//   4) headless = true in that file  → PUPPET
+//   5) NVS key "boot_role" (last boot's choice, if the file said nothing)
+//   6) else SOLO
 // =============================================================================
 
 #include <stdint.h>
